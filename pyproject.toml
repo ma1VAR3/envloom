@@ -1,0 +1,165 @@
+[build-system]
+requires = ["hatchling>=1.25", "hatch-vcs>=0.4"]
+build-backend = "hatchling.build"
+
+[project]
+name = "envloom"
+dynamic = ["version"]
+description = "Create and select RL environments for software-engineering agents on demand, at the policy's learning frontier."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "envloom contributors" }]
+keywords = [
+    "reinforcement-learning",
+    "rl-environments",
+    "post-training",
+    "curriculum-learning",
+    "software-engineering-agents",
+    "harbor",
+    "llm",
+]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/ma1VAR3/envloom"
+Repository = "https://github.com/ma1VAR3/envloom"
+Issues = "https://github.com/ma1VAR3/envloom/issues"
+Documentation = "https://github.com/ma1VAR3/envloom/tree/main/docs"
+Changelog = "https://github.com/ma1VAR3/envloom/blob/main/CHANGELOG.md"
+
+[project.scripts]
+envloom = "envloom.cli:app"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.11",
+    "pre-commit>=3.8",
+    "pytest>=8.3",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+    "types-PyYAML>=6.0",
+]
+
+# ---------------------------------------------------------------------------
+# Build
+# ---------------------------------------------------------------------------
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "0.0.0"
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/envloom/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/envloom"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/envloom", "tests", "docs", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
+exclude = ["archive"]
+
+# ---------------------------------------------------------------------------
+# Lint / format
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+extend-exclude = ["archive", "src/envloom/_version.py"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "SIM",      # simplify
+    "C4",       # comprehensions
+    "PTH",      # use pathlib
+    "RUF",      # ruff-specific
+    "D",        # docstrings (google convention)
+    "TID",      # tidy imports
+    "T20",      # no print in library code
+]
+ignore = [
+    "D100", # module docstrings: encouraged, not enforced
+    "D104", # package docstrings
+    "D105", # magic methods
+    "D107", # __init__
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "T20", "N802"]
+"src/envloom/cli.py" = ["T20"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+# ---------------------------------------------------------------------------
+# Type checking
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+exclude = ["^archive/"]
+
+[[tool.mypy.overrides]]
+module = "envloom._version"
+ignore_errors = true
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not docker and not network and not llm and not slow"]
+markers = [
+    "slow: long-running tests (run with -m slow)",
+    "docker: needs a working Docker daemon",
+    "network: needs internet access",
+    "llm: calls a paid LLM API (costs money; never run in default CI)",
+]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["envloom"]
+branch = true
+omit = ["src/envloom/_version.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]

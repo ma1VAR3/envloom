@@ -1,0 +1,120 @@
+# 12 — Configuration reference
+
+Configuration is YAML validated by pydantic models in `envloom.config`. Precedence: built-in defaults < workspace
+`envloom.yaml` < preset < session/command file < CLI flags. The **effective** config is frozen into each session
+(`sessions/<id>/config.yaml`) and hashed into the `session_started` event. All values below are [DEFAULT] unless a
+decision is cited.
+
+```yaml
+schema_version: 1
+seed: 1337                                 # D-10
+
+workspace:
+  path: ./ws
+resources:
+  max_parallel_containers: 8
+  max_parallel_cpu_jobs: 8
+  docker_backend: local                    # or a Harbor-supported cloud backend
+harbor:
+  version: "PIN-IN-PHASE-0"                # Q-03
+
+onboarding:
+  auto_accept: false
+  flaky_reruns: 5
+  split: {visible_ratio: 0.5, stratify_by: module}
+  thresholds:
+    clean_pass_rate: 0.99
+    max_flaky_fraction: 0.05
+    max_suite_runtime_s: 600
+    max_hidden_runtime_s: 180
+    min_tests: 300
+    min_line_coverage: 0.70
+    min_api_doc_coverage: 0.40
+    loc_range: [2000, 60000]
+  rename: {enabled: true, namespace_prefix: "acme_"}      # D-24
+  llm_env_helper: {enabled: true}                         # Tier 1
+  holdout_fraction: 0.2                                    # D-09
+
+llm:                                        # see 10-llm-usage-tiers.md
+  cache: {mode: record}
+  budget_usd: 10
+  providers: {...}
+  defaults: {provider: anthropic, model: claude-haiku-5-5}
+
+families:
+  bugfix:
+    enabled: true
+    sources: {ast_mutation: true, llm_authored: false, history_revert: false}
+    operators: [cmp_swap, bool_swap, off_by_one, const_change, negate_cond, drop_branch, drop_stmt,
+                swap_args, exc_change, wrong_return, iter_change, fmt_change]
+    allow_ungrounded_hidden: false          # D-17
+    naturalize: {enabled: true, keep_raw_on_fail: false}
+    constraints: {min_units: 1, max_units: 60, max_hidden_fraction: 1.0, require_visible: 0}
+    knobs:
+      stated_count: [false, true]
+      hint_level: [0, 1, 2, 3]
+      decoys: [0, 1, 2]
+    reward: {default_mode: binary, fraction_regression_penalty: 0.0, infra_error_reward: 0}
+    size_presets: {XS: 1, S: 3, M: 6, L: 12, XL: 20, XXL: 30, XXXL: 40}
+    verifier: {per_test_timeout_s: 60, total_timeout_s: 1200, cpus: 2, memory_mb: 4096}
+    agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096}
+    llm: {...}                              # per-role toggles, 10 §2
+  detect: {enabled: false}                  # test-only in v1
+  imported: {enabled: true}
+
+difficulty:                                 # 06
+  model: irt_v1
+  load_fn: log
+  priors: {theta0_sd: 1.5, tau_per_1k_steps: 0.05, b_sd: 1.0, repo_sd: 0.7, task_sd: 0.3, rollout_sd: 1.0}
+  quadrature_nodes: 16
+  refit_every_unit_obs: 2000
+  max_ece: 0.10
+  beta_fallback: {discount: 0.9}
+  skill_groups: []                          # [LATER] multi-skill offsets
+
+teacher:                                    # 07
+  band: [0.25, 0.75]
+  group_size: 8
+  objective: mixed_group                    # mixed_group | variance
+  info_bonus: 0.2
+  cost_weight: 0.0
+  candidates_per_slot: 20
+  novelty: {reuse: 1.0, new_variant: 1.3, new_repo: 1.6, unit_novelty: true}
+  caps: {max_task_reuse: 4, max_repo_share: 0.25, window: 512, explore_floor: 0.10}
+  families_mix: {bugfix: 1.0}
+  holdout: {every_steps: 200, probes: 16, gap_tolerance_per_1k: 0.15, explore_gain: 0.25}
+  prefetch: {per_repo: 4, lookahead_steps: 100, max_wait_s: 0}
+  diversity: {same_repo: 0.3, same_module: 0.2, unit_overlap: 0.5}
+
+session:
+  snapshot_every: 500
+  http: {host: 127.0.0.1, port: 8765, token_env: ENVLOOM_TOKEN}
+
+review: {sample_rate: 0.02}
+export: {max_tasks_per_unit: 3, cluster_jaccard: 0.8}
+logging: {level: INFO, wandb: {enabled: false}, mlflow: {enabled: false}}
+```
+
+## Presets <a id="presets"></a>
+
+| Preset | Purpose | Key overrides |
+|---|---|---|
+| `grpo-g8` | Online GRPO with groups of 8 | `band [0.25,0.75]`, `group_size 8`, `objective mixed_group` |
+| `grpo-g16` | Larger groups | `group_size 16`, `band [0.15,0.85]` |
+| `frontier-eval` | Offline: hard-but-valid eval tasks (e.g. pass@3 = 0 for a profile) | objective `frontier_eval`, `k: 3`, upper bound on pass rate 0.05 |
+| `sft-harvest` | Offline: collect successful trajectories from a strong profile | objective `sft_harvest`, band `[0.3, 0.9]`, keep trajectories |
+| `llm-heavy` | More LLM use at build time | Tier 2 authored units, instruction variants, probe feature |
+| `tier0` | No LLM anywhere | all LLM roles off; hidden-only units disabled |
+
+## Target profile file (`profiles/*.yaml`)
+
+```yaml
+profile_id: qwen3-14b@mini-swe-agent
+agent: mini-swe-agent
+model: qwen/qwen3-14b                       # provider slug (verify)
+provider: openrouter
+endpoint: https://openrouter.ai/api/v1
+limits: {max_steps: 100, timeout_s: 3600, max_context_tokens: 32768}
+sampling: null
+pricing: {input_per_mtok: null, output_per_mtok: null}   # fill after Q-04
+```

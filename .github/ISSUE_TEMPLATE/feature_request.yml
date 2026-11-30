@@ -1,0 +1,37 @@
+name: Feature request
+description: Propose a new capability, task family, integration or improvement
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What are you trying to do, and why is it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should envloom do? Reference spec sections (docs/) where relevant.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Onboarding
+        - Task families
+        - Difficulty model
+        - Teacher / sampler
+        - API / CLI
+        - Trainer integrations
+        - Export / packets
+        - Reports / data cards
+        - Docs
+        - Other
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

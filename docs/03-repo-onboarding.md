@@ -1,0 +1,96 @@
+# 03 — Repository onboarding
+
+Onboarding turns a repository reference into a validated `RepoProfile` ([02](02-concepts-and-data-model.md#41-repoprofile))
+plus a base environment and indices that every family reuses. It is model-independent and runs once per repo
+version. Commands accept many repos and process them in parallel ([D-12](00-vision-and-decisions.md#d-12)).
+
+Why this step matters: environment setup is the main scaling bottleneck for repo-based task generation (SetupBench
+reports 39–57% success for an agent setting up repos; the prior project spent ~1–1.5 hours of builder-agent
+time per library, mostly here). A feasibility report lets users reject unsuitable repos cheaply.
+
+## 1. Input
+
+```
+envloom onboard <ref> [<ref> ...] | --file repos.txt
+<ref> := git URL[@tag|@commit] | pypi:<name>==<version> | local path
+```
+Pinned versions are REQUIRED for reproducibility; unpinned refs are resolved to a commit/sdist hash and recorded.
+
+## 2. Pipeline (each step is an idempotent, cached job)
+
+1. **Fetch** pristine source (prefer the tagged git tree; sdists may omit tests/docs). Record archive SHA-256.
+2. **License check.** Detect SPDX license (LICENSE files + metadata). Permissive (MIT, BSD-2/3, Apache-2.0, ISC,
+   PSF, …) → ok. Copyleft/unknown → `review` (vendors may not be able to sell derived data). License files are
+   carried into every task and export.
+3. **Environment build.** Produce a Dockerfile installing the package and its test dependencies **from pinned
+   wheels**, so the verifier and agent containers run **offline**.
+   - Default: deterministic heuristics (pyproject/setup.cfg/tox.ini/noxfile/requirements*-test*).
+   - Optional Tier-1 LLM helper ([10](10-llm-usage-tiers.md)) proposes setup commands when heuristics fail;
+     accepted **only** if the test suite then runs green (deterministic check).
+   - Record base image digest and a lock of all installed versions.
+4. **Test inventory.** Collect test IDs (`pytest --collect-only -q`); run the full suite **N = 5** times
+   [DEFAULT] with randomized order where supported; tests that ever fail on clean code are **flaky** and excluded
+   from all gating and verification. Record per-test runtime.
+5. **Coverage map.** Run the suite once with `coverage.py` dynamic contexts per test → mapping test ↔ lines ↔
+   functions. Used for unit gating, visible/hidden classification, and for limiting which tests a gate must run.
+6. **Function index.** Parse with `libcst`: qualname, file, span, signature, public/private, size (LOC, cyclomatic
+   complexity), call graph degree (cheap static approximation), covered-by-tests count.
+7. **Docs index.** Extract documentation passages with stable IDs: Sphinx/MkDocs/Markdown pages, README,
+   changelog (excluded from grounding by default — changelogs describe history, not the spec), docstrings.
+   Passage = ≤ ~1,500 chars with source path + offsets. Compute `api_doc_coverage` = fraction of public functions
+   whose names appear in at least one non-docstring doc passage.
+8. **Rename to fork namespace** ([D-24](00-vision-and-decisions.md#d-24)): `libcst` rename of package/imports in
+   source, tests and docs; fresh git history (single initial commit); remove upstream metadata that reveals
+   provenance where it does not affect licensing (license notices are kept). Re-run the test suite after renaming:
+   it MUST pass identically (excluding flaky).
+9. **Visible/hidden test split.** Seeded, stratified by test module, ratio **0.5** [DEFAULT]. Visible tests ship
+   with tasks; hidden tests exist only in the verifier container. One split per repo version (shared by all tasks)
+   so hidden tests never leak through other tasks. Recorded in the profile.
+10. **Feasibility scoring** (below) and **report**.
+
+## 3. Feasibility checks [DEFAULT thresholds; configurable]
+
+| Check | Threshold | Why |
+|---|---|---|
+| License permissive | yes (else review) | Downstream use/sale |
+| Installs offline in container | must pass | Hermetic verifier |
+| Clean suite pass rate (excl. flaky) | ≥ 99% | Unreliable suites produce false rewards |
+| Flaky fraction | ≤ 5% | High flakiness signals environment dependence |
+| Full suite runtime in container | ≤ 600 s; hidden subset ≤ 180 s | Verifier cost per rollout |
+| Test count | ≥ 300 | Enough killing tests for many units and a meaningful hidden set |
+| Line coverage | ≥ 70% | Units need tests that detect them |
+| Prose docs present and `api_doc_coverage` | ≥ 0.4 | Hidden-only units need doc grounding ([D-17](00-vision-and-decisions.md#d-17)) |
+| Size | 2k–60k LOC (soft) | Too small → few units; too large → slow env and long rollouts |
+| Network needed by tests | none (else exclude those tests) | Offline verification |
+| Memorization risk (popularity proxy: downloads/stars) | recorded, not gating | Reported so users can balance |
+
+`feasibility.score` is a weighted combination; `recommendation` is `accept` if all hard checks pass and score ≥
+threshold, `review` if soft checks fail, `reject` otherwise. The **user** makes the final call
+(`envloom accept|reject <repo>`); the tool never auto-accepts unless `onboarding.auto_accept: true`.
+
+## 4. Holdout marking
+
+`envloom holdout <repo...>` (or config `teacher.holdout_repos`) marks repos as **held out**: they are onboarded
+and asset-built but never used for training proposals; they feed the overfitting detector
+([07](07-teacher-sampler.md#overfitting-detector)) and test splits in exports. Default: 20% of accepted repos,
+at least 1, chosen by seed if the user does not specify [DEFAULT].
+
+## 5. Onboarding report (per repo)
+
+Markdown + JSON: source/license, environment (image digest, install log summary), test stats (count, runtime,
+flaky list), coverage summary, docs summary (sources, passages, api_doc_coverage), function stats, feasibility
+table with pass/fail per check, recommendation, timings, and estimated capacity (rough count of candidate units
+per family). A multi-repo summary table is produced when several repos are onboarded together.
+
+## 6. Failure handling
+
+Every step records success/failure with logs. A failed step marks the repo `failed` with the reason; re-running
+`onboard` resumes from the first failed step (cached outputs are reused). Partial failures never corrupt the
+catalog (writes happen at the end of each step, atomically).
+
+## 7. Later [LATER]
+
+- Agentic environment setup with broader ecosystem coverage (system libraries, C extensions).
+- Non-pytest runners (unittest-only, nose), monorepos, multi-package repos.
+- Other languages (behind the same interfaces: fetch, env, test runner, coverage, function index, docs index).
+- Applications/services (not only libraries).

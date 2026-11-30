@@ -1,0 +1,150 @@
+# 04 — Task family interface
+
+Every task type is a **family plugin**. The core (difficulty model, teacher, sessions, export) only sees the
+abstractions defined here ([D-06](00-vision-and-decisions.md#d-06)). v1 ships `bugfix` ([05](05-bugfix-family.md)),
+a test-only `detect` family, and `imported` (opaque Harbor tasks).
+
+## 1. Core idea
+
+> A task = a **set of units** drawn from a repo's asset pool + **knob values**, materialized into a Harbor task
+> whose verifier reports an outcome **per unit**.
+
+This single shape lets one difficulty model and one teacher serve every family:
+- per-unit outcomes give dense observations ([06](06-difficulty-model.md));
+- a **composition rule** says how unit success relates to task success, so pass rates of unbuilt variants can be predicted;
+- knobs are the levers the teacher moves to make a task easier or harder without changing units.
+
+## 2. The contract [DECIDED shape; DEFAULT signatures]
+
+```python
+class Family(Protocol):
+    name: str  # "bugfix"
+    version: str  # bump when materialization/verifier semantics change (part of IDs)
+
+    # --- assets (offline, model-independent) ---
+    def build_assets(self, repo: RepoProfile, ctx: BuildContext) -> AssetPoolSummary:
+        ...
+        # produce validated Units into assets/<repo>/<family>/; idempotent; resumable; uses ctx.rng / ctx.llm
+
+    # --- variant space ---
+    def knob_schema(
+        self,
+    ) -> type[BaseModel]: ...  # pydantic model of knobs with ranges and defaults
+    def knob_directions(self) -> dict[str, Literal["harder_up", "harder_down", "unknown"]]: ...
+    def constraints(
+        self,
+    ) -> VariantConstraints: ...  # min/max units, exclusivity keys, required unit mix
+    def composition(self) -> CompositionRule: ...  # see §4
+    def unit_features(
+        self, unit: Unit
+    ) -> dict[str, float | str | bool]: ...  # difficulty-prior inputs
+
+    # --- materialization (on demand, CPU only, deterministic) ---
+    def materialize(
+        self, spec: VariantSpec, out_dir: Path, ctx: MaterializeContext
+    ) -> MaterializeResult:
+        ...
+        # write a Harbor task dir; MUST be deterministic given (spec, ctx.seed_path)
+
+    def gates(self) -> list[Gate]: ...  # family-specific gates added to the common ones (11)
+
+    # --- outcomes ---
+    def reward_modes(self) -> list[str]: ...  # subset of ["binary","fraction","vector", custom]
+    def parse_results(self, verifier_output_dir: Path) -> UnitResults: ...  # reads units.json
+
+    # --- optional ---
+    def neighbors(
+        self, spec: VariantSpec
+    ) -> list[tuple[str, VariantSpec]]: ...  # (move label, spec) for the variant graph
+    def describe(self, spec: VariantSpec) -> str: ...  # human-readable for reports
+```
+
+Contexts provide: workspace paths, derived RNG (`ctx.rng(scope)` per [09](09-reproducibility-and-caching.md)),
+LLM client with tier enforcement (`ctx.llm`, may be disabled), runner for executing tests in containers, logger.
+
+## 3. Verifier contract <a id="verifier-contract"></a> [DECIDED]
+
+Every materialized task's verifier MUST write, in addition to Harbor's `/logs/verifier/reward.txt`:
+
+`/logs/verifier/units.json`
+```json
+{
+  "schema_version": 1,
+  "reward_mode": "binary",
+  "reward": 0.0,
+  "units": [{"unit_id": "u-…", "outcome": "solved|unsolved|error", "evidence": {"tests_failed": ["…"], "rule": "tests|ast_equal|…"}}],
+  "regressions": {"count": 2, "tests": ["…"]},
+  "infra_error": false,
+  "infra_error_kind": null,
+  "timings": {"total_s": 41.2}
+}
+```
+- `reward.txt` contains the reward for the task's **configured default mode**; `units.json` contains enough to
+  recompute any other mode offline.
+- `infra_error: true` when the verifier itself failed (timeout due to resource starvation, container error, crash
+  outside agent code). The reward file then contains the configured `infra_error_reward` (default `0`) **but**
+  consumers MUST treat the rollout as invalid ([D-18](00-vision-and-decisions.md#d-18)). Our adapters do this.
+- Verifier logic is deterministic; it never calls an LLM unless the family enables Tier 3 ([10](10-llm-usage-tiers.md)).
+
+## 4. Composition rules
+
+A composition rule maps per-unit success probabilities (from the difficulty model) and knob values to the task's
+predicted reward distribution. Built-in rules:
+
+| Rule | Task success | Used by | Prediction (before learned correction) |
+|---|---|---|---|
+| `all` | every unit solved and no regressions | bugfix (binary), PR review, reconstruction | `Π q_u` |
+| `fraction` | reward = mean unit success | bugfix (fraction), detect, test-writing, docs audit | `E = mean q_u` (Poisson-binomial distribution) |
+| `k_of_n` | at least k units | thresholded variants | Poisson-binomial tail |
+| `opaque` | single unit = the task | imported | `q_task` |
+
+The difficulty model adds a **learned correction** per rule (e.g. agents stop early on large sets, so `Π q_u`
+overestimates for large n) — see [06](06-difficulty-model.md#composition). Families MAY define custom rules by
+implementing `predict(qs, knobs) -> RewardDistribution` and its log-likelihood.
+
+## 5. Knobs
+
+- Each knob declares its type, range, default, and **direction** (does increasing it make tasks harder?). The
+  direction lets the teacher search and lets the model enforce monotonicity ([06](06-difficulty-model.md#monotonicity)).
+- Knob effects enter the difficulty model as additive shifts on unit logits (shared across repos, per family).
+- Cross-family knobs [DEFAULT names]: `hint_level` (0..k, harder_down), `stated_count` (bool, harder_down when
+  true), `decoys` (int, harder_up — confounder units that must **not** be changed).
+
+## 6. Constraints
+
+`VariantConstraints`: `min_units`, `max_units`, `exclusivity_keys` (no two units may share a key; bugfix: one per
+function), optional `required_mix` (e.g. at least one visible unit), `max_hidden_fraction`, and a
+`compatible(units) -> bool` hook for family-specific checks. The teacher's subset search ([07](07-teacher-sampler.md#subset-search))
+only proposes specs satisfying constraints; materialization re-checks them.
+
+## 7. Families catalogue
+
+| Family | Unit | Main knobs | Reward | Composition | LLM in reward | Status |
+|---|---|---|---|---|---|---|
+| `bugfix` (find & fix) | planted bug | n units, hidden fraction, stated_count, hint_level, decoys | binary / fraction | `all` / `fraction` | No | **v1** |
+| `detect` (detection only) | planted bug | same as bugfix | precision/recall over structured findings (file, qualname, doc passage id) | `fraction` with false-positive penalty | No (structured output) | **v1 test-only** |
+| `imported` | whole task | none | task's own | `opaque` | n/a | **v1** |
+| `testwrite` (test-suite writing) | held-out mutant | module scope, mutant hardness, black-box (docs only) vs white-box, n mutants | kill fraction, gated on all tests passing on clean code and on a semantics-preserving rewrite (anti-overfitting to internals) | `fraction` | No | [LATER] v1.x |
+| `docsaudit` | planted doc error | n errors, decoy passages | structured matching on (passage id, claim) | `fraction` | No if output structured | [LATER] |
+| `prreview` | regression hunk in a diff | diff size, benign hunks, n regressions | flag correct hunks, penalize false flags | `all`/`fraction` | No | [LATER] |
+| `reconstruct` | removed function | n functions, docstring kept/removed | hidden tests | `all` | No | [LATER] |
+| `perfreg` | performance regression | n regressions, threshold | deterministic op counters (not wall time) | `all` | No | [LATER] |
+| `repro` | bug report → failing test | report vagueness | test fails on buggy, passes on fixed | `all` | No | [LATER] |
+
+Notes:
+- "**Single hard bug**" = `bugfix` with n=1 chosen from hard units. "**Confounders**" = `decoys` knob. Neither is a family.
+- `testwrite` reuses the mutant pool and killing-test data that `bugfix` already builds; "lines evaluated" style
+  quality maps to *checked coverage*, for which mutation score is the practical proxy.
+
+## 8. The `detect` family (v1, test-only)
+
+Purpose: prove the core is family-agnostic with minimal new code. Reuses `bugfix` units. Instruction asks the agent
+to write `findings.json` (`[{file, qualname, passage_id?}]`) without fixing. Verifier: unit solved iff a finding
+matches its `(file, qualname)`; false positives counted; reward = F1 or precision-weighted recall [DEFAULT F1].
+Shipped behind a flag (`families.detect.enabled: false` by default) until evaluated.
+
+## 9. The `imported` family (v1)
+
+`envloom import <harbor_dir_or_dataset>` registers external Harbor tasks as single-unit variants. Gates: build,
+nop fails, oracle passes (if a solution exists), determinism. Difficulty: per-task discounted Beta
+([06](06-difficulty-model.md#fallback)) with priors from any available metadata. No knobs.

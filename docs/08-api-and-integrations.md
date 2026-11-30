@@ -1,0 +1,150 @@
+# 08 — API, CLI and integrations
+
+Design rule ([D-19](00-vision-and-decisions.md#d-19)): **library first**. Everything the CLI does is a Python call;
+the HTTP service is a thin wrapper. Signatures below are [DEFAULT] for Phase 0 stubs; names of public classes and
+methods are [DECIDED] unless an integration spike forces a change.
+
+## 1. Python API
+
+```python
+from envloom import Workspace, TargetProfile, RolloutResult
+
+ws = Workspace.init("./ws")  # or Workspace.open("./ws")
+
+# --- offline, model-independent ---
+ws.onboard(
+    ["git+https://github.com/pyparsing/pyparsing@3.3.3", "pypi:Markdown==3.11.2"], parallel=4
+)
+print(ws.reports.onboarding())  # multi-repo summary (markdown/json)
+ws.accept(["r-pyparsing-…"])
+ws.reject(["r-…"])
+ws.set_holdout(["r-…"])
+ws.build_assets(families=["bugfix"])  # resumable; background-capable
+ws.estimate_cost(plan="assets")  # dry run (11)
+
+# --- online session (attached to a training run) ---
+sess = ws.session(
+    name="grpo-qwen14b-01", config="presets/grpo-g8.yaml", seed=7, policy_version="step-0"
+)  # creates or resumes (same name ⇒ resume)
+source = sess.task_source()  # TaskSource
+
+batch = source.next_batch(32)  # list[TaskHandle]; each has .task_id, .path (Harbor dir),
+#   .group_size, .is_eval_only, .metadata
+# ... trainer runs rollouts on its own infrastructure ...
+sess.report(
+    [
+        RolloutResult(
+            task_id=...,
+            policy_version="step-0",
+            units=[...],
+            regressions=0,
+            infra_error=False,
+            reward=1.0,
+            rollout_id=...,
+            group_id=...,
+        )
+    ]
+)
+sess.advance("step-50", train_steps=50)  # new checkpoint
+sess.predict(task_or_spec, policy_version=None)  # -> {p_mean, p_ci90, n_obs}
+sess.siblings(task_id, move="easier")  # variant graph navigation
+sess.snapshot()
+sess.close()
+
+# --- offline calibration & export ---
+prof = TargetProfile.load("profiles/qwen3-14b-mini-swe.yaml")
+ws.calibrate(profile=prof, preset="frontier_eval", budget_usd=20)  # runs rollouts via runner
+ws.export(spec="exports/eval-v1.yaml")  # -> packet dir (immutable)
+ws.import_tasks("path/or/hf-dataset")  # imported family
+```
+
+`TaskSource` is also a plain Python iterator (`for handle in source:` yields single tasks with the configured group
+size) and exposes `as_torch_dataset()` (an `IterableDataset`) for trainers that expect datasets.
+
+**Asynchrony:** trainers may report results from older policy versions after `advance`; every result carries its
+`policy_version`, and the model attributes it correctly. `next_batch` is non-blocking when the prefetch buffer has
+candidates; otherwise it returns ready archive tasks.
+
+**Thread/process safety:** one `Session` object owns state. Multiple trainer workers call it via the HTTP service or
+write per-worker event logs that the session merges ([01 §6](01-architecture.md#6-concurrency-and-process-model)).
+
+## 2. CLI <a id="cli"></a>
+
+```
+envloom init <ws>
+envloom onboard <ref...> [--file repos.txt] [--parallel N]
+envloom repos [list|show <repo>|accept <repo...>|reject <repo...>|holdout <repo...>]
+envloom assets build [--family bugfix] [--repo ...]
+envloom tasks [list|show <task>|materialize <variant-spec.json>|validate <task>]
+envloom session [create|resume|status|report-file <results.jsonl>|advance <version>|close] --name ...
+envloom serve --session <name> [--host --port]        # HTTP service
+envloom calibrate --profile <yaml> [--preset ...] [--budget-usd X] [--repos ...]
+envloom export --spec <yaml>      envloom import <dir|hf-dataset>
+envloom report [onboarding|assets|session <name>|export <packet>|datacard <packet>]
+envloom cost --plan <assets|calibrate|session> [...]   # dry run
+envloom review [queue|show|approve|reject] ...
+envloom replay --session <name> [--until-seq N]       # reproduce decisions from the event log
+envloom catalog rebuild
+envloom doctor                                        # environment checks (docker, harbor, disk, versions)
+```
+
+## 3. HTTP service (optional, `envloom[http]`)
+
+`envloom serve` exposes (JSON, pydantic schemas published as OpenAPI):
+- `POST /v1/sessions/{name}/propose {n}` → task handles (with a download URL or shared-filesystem path)
+- `POST /v1/sessions/{name}/report [RolloutResult]`
+- `POST /v1/sessions/{name}/advance {policy_version, train_steps}`
+- `GET  /v1/sessions/{name}/status`, `GET /v1/tasks/{task_id}` (tarball), `GET /v1/predict?...`
+Auth: static bearer token from config; bind to localhost by default.
+
+## 4. Trainer adapters <a id="adapters"></a>
+
+Exact upstream APIs are verified in the Phase 0 integration spike ([Q-02](15-open-questions-and-risks.md)); the
+intended shape:
+
+| Trainer | Upstream hook (as of Nov 2026, verify) | Our adapter |
+|---|---|---|
+| **SkyRL** | `HarborGenerator` implements SkyRL's `GeneratorInterface` (Harbor runs agent + verifier) | `envloom.integrations.skyrl.EnvloomGenerator`: wraps `HarborGenerator`; pulls tasks from `TaskSource`, reports results (incl. `units.json`, `infra_error` masking) |
+| **Prime Intellect verifiers / prime-rl** | `HarborTaskset` wraps a directory of Harbor tasks | `envloom.integrations.verifiers.EnvloomTaskset`: dynamic taskset backed by a session |
+| **OpenEnv** (Meta/HF, Gymnasium-style `reset/step/state`, experimental) | Environment server | `envloom.integrations.openenv`: `reset()` pulls the next task; terminal step reports the result |
+| **TRL** | Harbor integration for agentic tasks; GRPO trainer | dataset/iterator adapter + reward callback |
+| **Tinker cookbook** | Harbor RL recipe | example recipe using `TaskSource` |
+| **Anything else** | — | Python iterator + `report()`, or the HTTP service |
+
+Adapters MUST: pass `group_size`; mark eval-only probes so they are not used for gradients; read `units.json`; set
+`infra_error` and let the trainer mask those rollouts; tag results with the policy version the trainer used.
+
+Target integration effort for users: **≤ 10 lines** changed in a supported trainer's config/script, shown in
+examples under `examples/<trainer>/`.
+
+## 5. Runner <a id="runner"></a>
+
+Used for offline calibration and gate checks (not for online training). Wraps Harbor (`harbor run` with an
+agent and model per `TargetProfile`; `oracle`/`nop` agents for gates). Pluggable backends via Harbor's
+environment backends (local Docker by default; cloud sandboxes where Harbor supports them). Concurrency limits,
+per-run timeouts, budget enforcement (stop when `budget_usd` would be exceeded by the next batch's estimate),
+and infra-error classification (retry once on infra errors, never count them as failures).
+
+## 6. Export and import <a id="export"></a>
+
+**Export spec** (YAML):
+```yaml
+name: eval-v1
+seed: 11
+select:
+  status: valid
+  families: [bugfix]
+  repos: {include: [...], exclude: [...]}
+  difficulty: {profile: "qwen3-14b@mini-swe-agent", p_band: [0.0, 0.2], min_obs: 4}
+  tasks: {include: [...], exclude: [...]}
+quotas: {per_repo_max: 20, per_family: {bugfix: 1.0}}
+splits: {by: repo, val: 0.1, test: 0.2, holdout_repos_to: test}
+include: {model_snapshot: true, sampler_state: true, trajectories: false}
+formats: [harbor_dir, hf_dataset]
+```
+Produces `exports/<packet_id>/` with lockfile, tasks (copied or hard-linked), `manifest.jsonl`, `packet.json`,
+`model/`, `graph.json`, `reports/`, `datacard.md`, `LICENSES/` ([02 §4.8](02-concepts-and-data-model.md#48-packet-manifest-manifestjsonl-one-line-per-task)).
+Packets are immutable ([D-22](00-vision-and-decisions.md#d-22)). A packet can be opened as a read-only workspace
+by `Workspace.from_packet(path)` so a client can run an online session on it (data-vendor flow).
+
+**Import:** Harbor task directories or HF datasets of Harbor tasks → `imported` family ([04 §9](04-family-interface.md#9-the-imported-family-v1)).

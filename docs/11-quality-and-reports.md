@@ -1,0 +1,75 @@
+# 11 — Validation gates, anti-hacking, human review, reports, cost dry-run
+
+Decision: [D-21](00-vision-and-decisions.md#d-21). All gates are deterministic; their results are stored per task
+in the catalog and summarized in reports.
+
+## 1. Common gates (every family, every materialized task) <a id="gates"></a>
+
+| Gate | Check | Failure ⇒ |
+|---|---|---|
+| `build` | Agent and verifier images build from pinned digests | invalid |
+| `nop` | Running the verifier on the unmodified task gives reward 0 (and family-specific: every unit unsolved) | invalid |
+| `oracle` | Applying the reference solution gives reward 1 | invalid |
+| `determinism` | nop and oracle verifier runs repeated `k=2` times give identical `units.json` | invalid |
+| `leak_scan` | Instruction, agent environment and visible tree contain no unit ids, fix patches, verifier files, hidden tests, mutation markers, or provenance strings | invalid |
+| `wrong_solutions` | Cheap wrong solutions fail: delete-the-body stubs, `pass`-everything, partial oracle (all but one unit fixed ⇒ that unit unsolved) | invalid |
+| `resources` | Verifier completes within its timeout on the reference machine with margin ≥ 2× | flagged; invalid if > timeout |
+| `license` | License notices present in task tree | invalid |
+| family gates | e.g. bugfix per-unit observability ([05 §5](05-bugfix-family.md#5-family-specific-gates-at-materialization)) | invalid |
+
+## 2. Anti-reward-hacking <a id="anti-hacking"></a>
+
+Defenses designed in (the bugfix verifier implements all of them):
+- **Separate verifier container, no network**; only the declared artifact directory is copied in.
+- Strip `conftest.py`, `*.pth`, `sitecustomize.py`, `usercustomize.py`, compiled files; run Python isolated (`-I`),
+  `--noconftest`, `-p no:cacheprovider`, per-test timeouts.
+- **Pristine test copies**: agent edits to tests are ignored; edits to tests or test config are logged as a
+  `tamper` signal in `units.json` (not penalized by default; configurable).
+- **Tamper detection signals** surfaced to the trainer/report: modified test files, pytest config, packaging
+  metadata, attempts to write outside the artifact dir, references to upstream package names, network attempts in
+  the agent phase (if the backend reports them).
+- **Upstream-copy detection**: diff the agent's artifact against the pristine upstream (renamed) version; an artifact
+  that reverts large unrelated regions to upstream text is flagged (possible downloaded copy).
+- No secrets or model API keys in the verifier environment.
+- Held-out hidden tests are never shipped to the agent container (leak scan enforces).
+Residual risk: agent code executes at import time in the verifier. Mitigated by isolation and resource limits; full
+sandboxing of import-time code is [LATER].
+
+## 3. Human review hook
+
+- `review.sample_rate` [DEFAULT 0.02] of newly validated units and tasks (stratified by repo/op class) enter
+  `ws/review/` as review items: diff, grounding quote, killing tests, instruction, gate results.
+- `envloom review approve|reject <id> --note` records verdicts; rejected units become `blacklisted` and every task
+  containing them is `retired`. Reviewer agreement and rejection rates appear in data cards.
+- A Python callback `on_review_item(item)` lets vendors route items into their own tooling.
+
+## 4. Cost dry-run <a id="cost-dry-run"></a>
+
+`envloom cost --plan …` / `ws.estimate_cost(...)` before any spending:
+- **assets/onboarding:** CPU-hours (from test runtimes × planned gate runs), build-time LLM tokens and $ (from role
+  configs and per-call token estimates; refined from the cache's recorded usage once available).
+- **calibrate:** rollouts × expected tokens per rollout (from history per repo/n bucket, else defaults) × profile
+  pricing, with cache-read discounts where the provider offers prompt caching; shows a range and the budget check.
+- **session:** expected materialization CPU and (for information) the trainer's rollout cost per proposed batch.
+Commands with budgets refuse to start if the upper estimate exceeds the budget unless `--force`.
+
+## 5. Reports
+
+All reports are Markdown + JSON (JSON is the source; Markdown is rendered from it), written under the relevant
+`reports/` folder. A UI can be built on the JSON later.
+
+| Report | When | Contents |
+|---|---|---|
+| Onboarding | per repo / per command | [03 §5](03-repo-onboarding.md#5-onboarding-report-per-repo) |
+| Assets | per repo × family | units by source/op/observability, grounding rate and rejections by reason, naturalization acceptance rate, equivalence failures, review stats, capacity estimate |
+| Run / materialization | per command | tasks built, gate failures by reason, timings |
+| Session | periodic + on demand | θ trajectory with intervals; predicted vs observed pass rates; calibration metrics ([06 §6](06-difficulty-model.md)); share of zero-variance groups vs predicted; coverage (repos, units, families) over time; novelty/exploration adjustments; holdout gap; infra-error rate; prefetch hit rate; rollout cost if reported |
+| Export / packet | per export | composition, splits, difficulty histograms per profile/policy, provenance, gates |
+| **Data card** | per packet | intended use, sources and licenses, unit-class and family mix, diversity metrics (repos, modules, ops; cluster counts), pass-rate histograms per profile, LLM tiers used, human-review results, known limitations (memorization risk, Python-only), contamination notes, reproducibility instructions |
+
+## 6. Duplicate / redundancy control
+
+- Exact duplicates are impossible (content addressing).
+- Near duplicates: task clusters by Jaccard similarity of unit sets ≥ 0.8 within a repo/family share a `cluster_id`;
+  exports and teacher caps limit tasks per cluster; units shared by too many exported tasks are capped
+  (`max_tasks_per_unit` [DEFAULT 3]) to prevent memorization of specific bugs.
