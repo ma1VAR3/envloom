@@ -104,10 +104,10 @@ only proposes specs satisfying constraints; materialization re-checks them.
 | `bugfix` (find & fix) | planted bug | n units, hidden fraction, stated_count, hint_level, decoys | binary / fraction | `all` / `fraction` | No | **v1** |
 | `detect` (detection only) | planted bug | same as bugfix | precision/recall over structured findings (file, qualname, doc passage id) | `fraction` with false-positive penalty | No (structured output) | **v1 test-only** |
 | `imported` | whole task | none | task's own | `opaque` | n/a | **v1** |
-| `testwrite` (test-suite writing) | held-out mutant | module scope, mutant hardness, black-box (docs only) vs white-box, n mutants | kill fraction, gated on all tests passing on clean code and on a semantics-preserving rewrite (anti-overfitting to internals) | `fraction` | No | [LATER] v1.x |
+| `testwrite` (test-suite writing) | held-out mutant | module scope, mutant hardness, black-box (docs only) vs white-box, n mutants | kill fraction, gated on all tests passing on clean code and on a semantics-preserving rewrite (anti-overfitting to internals) | `fraction` | No | **v0.1** ([18](18-testwrite-family.md)) |
 | `docsaudit` | planted doc error | n errors, decoy passages | structured matching on (passage id, claim) | `fraction` | No if output structured | [LATER] |
 | `prreview` | regression hunk in a diff | diff size, benign hunks, n regressions | flag correct hunks, penalize false flags | `all`/`fraction` | No | [LATER] |
-| `reconstruct` | removed function | n functions, docstring kept/removed | hidden tests | `all` | No | [LATER] |
+| `reconstruct` | removed function | n functions, docstring kept/removed, stub style, tests visible | hidden tests | `all` / `fraction` | No | **v0.1** ([19](19-reconstruct-family.md)) |
 | `perfreg` | performance regression | n regressions, threshold | deterministic op counters (not wall time) | `all` | No | [LATER] |
 | `repro` | bug report → failing test | report vagueness | test fails on buggy, passes on fixed | `all` | No | [LATER] |
 

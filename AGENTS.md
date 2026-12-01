@@ -65,6 +65,8 @@ cleanly in `src/` against the spec. It may not exist in other clones; do not dep
 | API, CLI, adapters, export | `docs/08-api-and-integrations.md`, `docs/12-config-reference.md` |
 | Seeds, caching, determinism | `docs/09-reproducibility-and-caching.md` (applies to *all* code) |
 | Anything calling an LLM | `docs/10-llm-usage-tiers.md` |
+| Storage, catalog, sandbox, jobs, events, inference providers, batch mode, repo sources, goals | `docs/17-extensibility-and-embedding.md` |
+| Test-writing / reconstruction families | `docs/18-testwrite-family.md`, `docs/19-reconstruct-family.md` (+ `docs/04`) |
 | Planning, scope | `docs/14-roadmap.md`, `docs/15-open-questions-and-risks.md` |
 
 Spec status tags: **[DECIDED]** do not change without updating the decision log; **[DEFAULT]** you may refine
@@ -114,6 +116,14 @@ in the PR. Always commit the updated `uv.lock`.
 - Follow the package layout in `docs/01-architecture.md` §4. **Dependency rule:** core packages (`workspace`,
   `difficulty`, `teacher`, `session`, `materialize`, `gates`, `export`, `reports`) never import from a specific
   family (`envloom.families.<name>`). Families depend on core, never the reverse.
+- **Infrastructure only through interfaces** (`docs/17`): workspace files via `Storage`, metadata via `Catalog`,
+  containers via `SandboxBackend`, long work as jobs via `JobExecutor`, observability via the event bus and
+  `EventSink`s, model calls via `envloom.llm`. Never open workspace paths directly, never write raw SQL outside
+  the catalog package, never shell out to `docker` outside the sandbox package.
+- **No vendor-specific code** in envloom (no hard-coded cloud, database or inference vendor beyond the generic
+  in-tree implementations). Vendor integrations are plugins in separate packages.
+- **No global mutable state:** many workspaces and sessions must coexist in one process. Configuration flows
+  through explicit objects; module-level registries are read-only after start-up.
 - Absolute imports only (`from envloom.x import y`). No wildcard imports. Keep public API re-exports in
   `envloom/__init__.py` deliberate and small.
 - The CLI is a thin layer over the Python API. Every command calls a library function; no logic lives in `cli.py`.

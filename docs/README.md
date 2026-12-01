@@ -30,6 +30,9 @@ Detailed documents:
 | 14 | [Roadmap](14-roadmap.md) | Phases with exit criteria, later versions, research directions |
 | 15 | [Open questions and risks](15-open-questions-and-risks.md) | Unresolved items, owners, how to resolve |
 | 16 | [Prior work and archive map](16-prior-work-and-archive.md) | Landscape, papers to borrow from, where reusable code/lessons live in `archive/` |
+| 17 | [Extensibility, embedding, usage modes](17-extensibility-and-embedding.md) | Pluggable storage/catalog/sandbox/jobs/events/inference, batch generation, repo sources and scale, goals → family mix |
+| 18 | [Test-writing family (v0.1)](18-testwrite-family.md) | Tests scored by held-out mutation kill rate |
+| 19 | [Reconstruction family (v0.1)](19-reconstruct-family.md) | Re-implement removed functions; codebase specialization |
 
 ## Conventions
 
@@ -57,8 +60,10 @@ rate of variants that have never been built or run. A *teacher* (a Bayesian stru
 predictions to propose batches that maximize learning signal while enforcing coverage across repositories and
 avoiding overfitting. Trainers integrate through a small `TaskSource` + `report()` API with adapters for
 SkyRL, Prime Intellect verifiers/prime-rl, OpenEnv, TRL and plain Python/HTTP. Static, calibrated *packets*
-can be exported for evaluation or for data vendors. v1 ships one family (bug find-and-fix) on a
-family-agnostic core.
+can be exported for evaluation or for data vendors, and batch generation produces calibrated environments for a
+fixed model in one call. v0.1 ships three families (bug find-and-fix, test writing, function reconstruction) on a
+family-agnostic core. Every infrastructure dependency (storage, catalog, sandboxes, jobs, event sinks, inference)
+is pluggable, so services can be built on top of envloom ([17](17-extensibility-and-embedding.md)).
 
 ## What Phase 0 must deliver
 
