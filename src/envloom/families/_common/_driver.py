@@ -18,6 +18,18 @@ from pathlib import Path
 from typing import Any
 
 
+def pytest_env() -> dict[str, str]:
+    """Environment for pytest subprocesses.
+
+    ``python -I`` would ignore ``PYTHONHASHSEED`` and ``PYTHONDONTWRITEBYTECODE``; stale
+    bytecode then hides same-size mutants. So runs use ``-B -s`` and a clean environment
+    without inherited ``PYTHON*`` variables instead.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env.update(PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
+    return env
+
+
 def junit_outcomes(xml_path: Path) -> tuple[set[str], set[str], bool]:
     """Parse a pytest ``junit_family=xunit1`` report.
 
@@ -53,7 +65,8 @@ def run_pytest(
     xml_path = Path(xml_name)
     cmd = [
         sys.executable,
-        "-I",
+        "-B",
+        "-s",
         "-m",
         "pytest",
         "-q",
@@ -68,7 +81,7 @@ def run_pytest(
         *(extra or []),
         *targets,
     ]
-    env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
+    env = pytest_env()
     start = time.monotonic()
     result: dict[str, Any] = {"exit_code": None, "timed_out": False}
     try:
