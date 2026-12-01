@@ -1,9 +1,11 @@
 """Verifier of ``reconstruct`` tasks (``docs/19`` §3), shipped as ``tests/verify.py``.
 
 Runs in the separate, no-network verifier container (stdlib + pytest only; envloom is not
-installed there). It copies only the agent's package directories over a pristine checkout, runs
-the whole test suite with ``-o pythonpath=…`` and writes ``reward.txt``, ``reward.json`` and
-``units.json`` (the contract in ``docs/04`` §3).
+installed there). The image is the repository base image with the task's stubs applied; Harbor
+then replaces the artifact (package) directories with the agent's. The verifier copies ``/app``,
+scrubs conftest/``.pth``/compiled files from the artifacts, restores pristine test files (hidden
+ones included), runs the suite with ``-o pythonpath=…`` and writes ``reward.txt``,
+``reward.json`` and ``units.json`` (the contract in ``docs/04`` §3).
 
 A unit is solved iff all its graded killing tests pass, or the agent's function is
 AST-identical to the original. Regressions are failing tests not explained by an unsolved unit.
@@ -25,9 +27,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-#: Files never copied from the agent's artifacts (they would run code at import or collection).
-STRIP_NAMES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py", "__pycache__"})
-STRIP_SUFFIXES = frozenset({".pyc", ".pyo", ".pth", ".so", ".pyd"})
+#: Never copied from ``/app`` into the work tree (caches, VCS data, bytecode).
+SKIP_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache"})
+SKIP_SUFFIXES = frozenset({".pyc", ".pyo"})
+#: Removed from the agent's artifacts (they would run code at import or collection time).
+SCRUB_NAMES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py"})
+SCRUB_SUFFIXES = frozenset({".pth", ".so", ".pyd"})
 
 
 def pytest_env() -> dict[str, str]:
@@ -42,17 +47,24 @@ def pytest_env() -> dict[str, str]:
     return env
 
 
-def sanitized_copy(src: Path, dst: Path) -> None:
-    """Copy an artifact (file or directory) without bytecode, ``.pth`` or conftest files."""
+def copy_tree(src: Path, dst: Path) -> None:
+    """Copy ``src`` without caches, VCS data or bytecode (symlinks are copied as links)."""
 
     def ignore(_dir: str, names: list[str]) -> set[str]:
-        return {n for n in names if n in STRIP_NAMES or Path(n).suffix in STRIP_SUFFIXES}
+        return {n for n in names if n in SKIP_NAMES or Path(n).suffix in SKIP_SUFFIXES}
 
-    if src.is_dir():
-        shutil.copytree(src, dst, ignore=ignore, symlinks=False)
-    elif src.is_file() and src.name not in STRIP_NAMES:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
+    shutil.copytree(src, dst, ignore=ignore, symlinks=True)
+
+
+def scrub(path: Path) -> list[str]:
+    """Delete conftest/``.pth``/compiled files below an artifact path; returns what was removed."""
+    removed = []
+    if path.is_dir():
+        for p in sorted(path.rglob("*")):
+            if (p.name in SCRUB_NAMES or p.suffix in SCRUB_SUFFIXES) and not p.is_dir():
+                p.unlink()
+                removed.append(p.name)
+    return removed
 
 
 def junit_outcomes(xml_path: Path) -> tuple[set[str], set[str]]:
@@ -178,9 +190,9 @@ def grade(
         bad = sorted(t for t in graded if t in failed)
         if not bad:
             outcome, rule = "solved", "tests"
-        elif function_dump(_read(app / u["file"]), u["qualname"]) == function_dump(
-            _read(pristine / u["file"]), u["qualname"]
-        ):
+        elif (
+            original := function_dump(_read(pristine / u["file"]), u["qualname"])
+        ) is not None and (function_dump(_read(app / u["file"]), u["qualname"]) == original):
             outcome, rule = "solved", "ast_equal"
         else:
             outcome, rule = "unsolved", "tests"
@@ -227,20 +239,16 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "work"
-            shutil.copytree(tests / "repo", work)
-            missing = []
-            for pkg in spec["packages"]:
-                dst = work / pkg
-                if dst.is_dir():
-                    shutil.rmtree(dst)
-                elif dst.exists():
-                    dst.unlink()
-                if (app / pkg).exists():
-                    sanitized_copy(app / pkg, dst)
-                else:
-                    missing.append(pkg)
+            # /app = base image fork + task stubs + the agent's artifacts (Harbor replaces
+            # artifact directories, so files there are the agent's).
+            copy_tree(app, work)
+            scrubbed = [n for pkg in spec["packages"] for n in scrub(work / pkg)]
+            for rel in spec["suite_files"]:  # pristine tests, including hidden ones
+                dst = work / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(tests / "suite" / rel, dst)
             run = run_pytest(work, list(spec["test_paths"]), spec)
-            units, regressions = grade(spec, run["passed"], work, tests / "repo")
+            units, regressions = grade(spec, run["passed"], work, tests / "originals")
         solved = sum(1 for u in units if u["outcome"] == "solved")
         binary = 1.0 if solved == len(units) and not regressions else 0.0
         fraction = solved / len(units) if units else 0.0
@@ -253,7 +261,7 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
             "infra_error": False,
             "infra_error_kind": None,
             "signals": {
-                "missing_artifacts": missing,
+                "scrubbed_files": scrubbed,
                 "suite_exit_code": run["exit_code"],
                 "suite_timeout": run["timed_out"],
                 "per_test_timeout": run["per_test_timeout"],
@@ -270,8 +278,8 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
             ],
             "regressions": {"count": 0, "tests": []},
             "infra_error": True,
-            "infra_error_kind": type(exc).__name__,
-            "signals": {"error": str(exc)[:500]},
+            "infra_error_kind": "verifier_crash",
+            "signals": {"error": f"{type(exc).__name__}: {exc}"[:500]},
             "timings": {"total_s": round(time.monotonic() - start, 3)},
         }
 

@@ -21,7 +21,7 @@ __all__ = [
     "package_layout",
     "read_tree",
     "repo_asset_version",
-    "test_roots",
+    "suite_root_dirs",
 ]
 
 #: Directory names never copied from a repository checkout into a task.
@@ -162,7 +162,7 @@ def package_layout(files: Iterable[str], tree: Mapping[str, object]) -> tuple[li
     return sorted(packages), [".", *sorted(roots)]
 
 
-def test_roots(tests: Iterable[str]) -> list[str]:
+def suite_root_dirs(tests: Iterable[str]) -> list[str]:
     """Top-level directories (or files) holding the given test node IDs, sorted."""
     roots = set()
     for nid in tests:

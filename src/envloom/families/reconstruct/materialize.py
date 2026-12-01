@@ -19,15 +19,21 @@ from envloom.families._common.harbor import (
     test_sh,
     verifier_dockerfile,
 )
+from envloom.families._common.overlay import (
+    add_overlay,
+    build_overlay,
+    overlay_dockerfile_lines,
+)
 from envloom.families._common.repo import (
     RepoIndices,
     Tree,
     is_test_file,
     load_indices,
+    node_file,
     package_layout,
     read_tree,
     repo_asset_version,
-    test_roots,
+    suite_root_dirs,
 )
 from envloom.families._common.units import killing_tests, withhold_tests
 from envloom.families.base import MaterializeContext
@@ -175,6 +181,10 @@ def materialize_reconstruct(
     withheld, shipped = _withheld(spec, units, idx, knobs, ctx)
     agent_tree = withhold_tests(stub_tree(pristine, units, knobs), withheld)
     image = cfg.base_image or ctx.repo_image(spec.repo_id).tag
+    overlay, overlay_files = build_overlay(
+        pristine, agent_tree, base_image=image, repo_asset_version=spec.repo_asset_version
+    )
+    suite_files = sorted({node_file(t) for t in idx.tests_all if node_file(t) in pristine})
     graded = _graded_tests(units)
     verifier_spec = {
         "schema_version": 1,
@@ -185,8 +195,10 @@ def materialize_reconstruct(
         "reward_mode": cfg.reward.default_mode,
         "infra_error_reward": cfg.reward.infra_error_reward,
         "packages": packages,
+        "artifacts": packages,
+        "suite_files": suite_files,
         "pythonpath": " ".join(roots),
-        "test_paths": test_roots(idx.tests_all),
+        "test_paths": suite_root_dirs(idx.tests_all),
         "tests_all": list(idx.tests_all),
         "per_test_timeout_s": cfg.verifier.per_test_timeout_s,
         "total_timeout_s": cfg.verifier.total_timeout_s,
@@ -229,13 +241,19 @@ def materialize_reconstruct(
         ),
     )
     task.add("instruction.md", _instruction(units, knobs, packages, shipped))
-    task.add("environment/Dockerfile", environment_dockerfile(image))
-    task.add_tree("environment/app", agent_tree)
-    task.add("tests/Dockerfile", verifier_dockerfile(image))
+    lines = overlay_dockerfile_lines(overlay)
+    task.add("environment/Dockerfile", environment_dockerfile(image, lines))
+    add_overlay(task, "environment", overlay, overlay_files)
+    # The verifier image applies the same stubs, so a deleted artifact is graded as stubbed.
+    task.add("tests/Dockerfile", verifier_dockerfile(image, lines))
+    add_overlay(task, "tests", overlay, overlay_files)
     task.add("tests/test.sh", test_sh(), executable=True)
     task.add("tests/verify.py", verify)
     task.add("tests/spec.json", json.dumps(verifier_spec, indent=1, sort_keys=True) + "\n")
-    task.add_tree("tests/repo", pristine)
+    for file in suite_files:
+        task.add(f"tests/suite/{file}", pristine[file][0])
+    for file in unit_files:
+        task.add(f"tests/originals/{file}", pristine[file][0])
     task.add("solution/solve.sh", solve_sh(), executable=True)
     for file in unit_files:
         task.add(f"solution/files/{file}", pristine[file][0])

@@ -1,11 +1,14 @@
 """Family gates of ``testwrite`` (``docs/18`` §5). Verifier runs go through ``ctx.sandbox``."""
 
 import re
+import tempfile
 import time
 from pathlib import Path
 
 from envloom.families._common.localrun import (
     comparable,
+    emulate_container,
+    forbidden_paths,
     gate_result,
     load_task_spec,
     run_task_verifier,
@@ -23,8 +26,6 @@ __all__ = [
     "OracleGate",
     "RewriteGate",
 ]
-
-_FORBIDDEN = frozenset({".git", "__pycache__", ".hg", ".svn"})
 
 
 class OracleGate:
@@ -138,28 +139,27 @@ class LeakScanGate:
     name = "testwrite.leak_scan"
 
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
-        """Scan ``environment/app`` and ``instruction.md``."""
+        """Scan the emulated agent ``/app``, ``environment/`` and ``instruction.md``."""
         start = time.monotonic()
         spec = load_task_spec(task_dir)
-        app = task_dir / "environment" / "app"
-        problems = [
-            p.relative_to(task_dir).as_posix()
-            for p in sorted(app.rglob("*"))
-            if p.name in _FORBIDDEN or p.suffix in {".pyc", ".pyo"}
-        ]
         needles = {f"unit id {u['unit_id']}": u["unit_id"] for u in spec["units"]}
-        problems += scan_tree_for(app, needles)
+        blackbox = "AS impl" in (task_dir / "environment" / "Dockerfile").read_text("utf-8")
+        with tempfile.TemporaryDirectory(dir=ctx.scratch_dir) as tmp:
+            app = emulate_container(task_dir, ctx, "environment", Path(tmp) / "app")
+            problems = forbidden_paths(app, "app")
+            problems += forbidden_paths(task_dir / "environment", "environment")
+            problems += [f"app/{p}" for p in scan_tree_for(app, needles)]
+            for nid in spec["withheld_tests"]:
+                file, func = node_file(nid), node_function(nid)[-1]
+                path = app / file
+                pattern = re.compile(rf"^\s*def {re.escape(func)}\(", re.M)
+                if path.is_file() and pattern.search(path.read_text("utf-8", errors="replace")):
+                    problems.append(f"{file}: withheld test {func}")
+            if blackbox:
+                problems += [
+                    f"black-box source {f}" for f in spec["rewrite_files"] if (app / f).exists()
+                ]
+        problems += [f"environment/{p}" for p in scan_tree_for(task_dir / "environment", needles)]
         instruction = (task_dir / "instruction.md").read_text("utf-8")
         problems += [f"instruction.md: {k}" for k, v in needles.items() if v in instruction]
-        for nid in spec["withheld_tests"]:
-            file, func = node_file(nid), node_function(nid)[-1]
-            path = app / file
-            pattern = re.compile(rf"^\s*def {re.escape(func)}\(", re.M)
-            if path.is_file() and pattern.search(path.read_text("utf-8", errors="replace")):
-                problems.append(f"{file}: withheld test {func}")
-        blackbox = (task_dir / "environment" / "blackbox").exists()
-        if blackbox:
-            problems += [
-                f"black-box source {f}" for f in spec["rewrite_files"] if (app / f).exists()
-            ]
         return gate_result(self.name, not problems, start, "; ".join(problems[:10]))

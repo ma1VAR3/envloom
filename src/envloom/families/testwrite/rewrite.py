@@ -49,7 +49,11 @@ def _rename_map(wrapper: MetadataWrapper, taken: set[str], declared: set[str]) -
     scopes = wrapper.resolve(ScopeProvider)
     function_scopes: list[FunctionScope] = []
     for scope in scopes.values():  # traversal order, hence deterministic
-        if isinstance(scope, FunctionScope) and scope not in function_scopes:
+        if (
+            isinstance(scope, FunctionScope)
+            and scope not in function_scopes
+            and not _uses_introspection(scope)
+        ):
             function_scopes.append(scope)
     renames: dict[int, str] = {}
     for scope in function_scopes:
@@ -70,6 +74,16 @@ def _rename_map(wrapper: MetadataWrapper, taken: set[str], declared: set[str]) -
                     if isinstance(ref.node, cst.Name):
                         renames[id(ref.node)] = new
     return renames
+
+
+def _uses_introspection(scope: FunctionScope) -> bool:
+    """Whether the function calls ``locals()``/``eval``-style builtins (renaming is unsafe)."""
+    node = getattr(scope, "node", None)
+    if not isinstance(node, cst.CSTNode):
+        return True
+    names = _Names()
+    node.visit(names)
+    return names.dynamic
 
 
 def _fresh(name: str, taken: set[str]) -> str:
@@ -96,7 +110,9 @@ class _Rewriter(cst.CSTTransformer):
     def leave_TrailingWhitespace(  # noqa: N802
         self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace
     ) -> cst.TrailingWhitespace:
-        return updated_node.with_changes(comment=None)
+        if updated_node.comment is None:
+            return updated_node
+        return updated_node.with_changes(comment=None, whitespace=cst.SimpleWhitespace(""))
 
     def _strip(self, body: Sequence[cst.BaseStatement]) -> list[cst.BaseStatement]:
         stmts = list(body)
@@ -139,6 +155,6 @@ def rewrite_source(source: str, level: RewriteLevel = "full", file: str = "") ->
     names = _Names()
     module.visit(names)
     wrapper = MetadataWrapper(module)
-    renames = {} if names.dynamic else _rename_map(wrapper, set(names.names), names.declared)
+    renames = _rename_map(wrapper, set(names.names), names.declared)
     new = wrapper.module.visit(_Rewriter(renames, strip_docstrings=level == "full"))
     return new.code

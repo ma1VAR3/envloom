@@ -119,14 +119,20 @@ def task_toml(
     return "\n".join(lines)
 
 
-def environment_dockerfile(image: str, extra: Sequence[str] = ()) -> str:
-    """Agent image: the repository image plus the task's working tree at ``/app``."""
-    return "\n".join([f"FROM {image}", "WORKDIR /app", "COPY app/ /app/", *extra, ""])
+def environment_dockerfile(
+    image: str,
+    overlay_lines: Sequence[str],
+    *,
+    stages: Sequence[str] = (),
+    extra: Sequence[str] = (),
+) -> str:
+    """Agent image: the repository base image (fork at ``/app``) plus the task overlay."""
+    return "\n".join([*stages, f"FROM {image}", "WORKDIR /app", *overlay_lines, *extra, ""])
 
 
-def verifier_dockerfile(image: str) -> str:
-    """Verifier image: the repository image plus the verifier bundle at ``/tests``."""
-    return "\n".join([f"FROM {image}", "WORKDIR /app", "COPY . /tests/", ""])
+def verifier_dockerfile(image: str, overlay_lines: Sequence[str] = ()) -> str:
+    """Verifier image: repository base image, optional overlay, bundle at ``/tests``."""
+    return "\n".join([f"FROM {image}", "WORKDIR /app", *overlay_lines, "COPY . /tests/", ""])
 
 
 def test_sh() -> str:

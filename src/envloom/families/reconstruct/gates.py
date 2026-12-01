@@ -3,6 +3,7 @@
 Every verifier run goes through ``ctx.sandbox`` (:mod:`envloom.families._common.localrun`).
 """
 
+import tempfile
 import time
 from pathlib import Path
 
@@ -11,6 +12,8 @@ import libcst as cst
 from envloom.families._common import cst as cstx
 from envloom.families._common.localrun import (
     comparable,
+    emulate_container,
+    forbidden_paths,
     gate_result,
     load_task_spec,
     run_task_verifier,
@@ -26,8 +29,6 @@ __all__ = [
     "ObservabilityGate",
     "OracleGate",
 ]
-
-_FORBIDDEN_DIRS = frozenset({".git", "__pycache__", ".hg", ".svn"})
 
 
 class OracleGate:
@@ -104,7 +105,7 @@ class ObservabilityGate:
         """For each unit: restore only its function from the pristine copy and grade."""
         start = time.monotonic()
         spec = load_task_spec(task_dir)
-        pristine = task_dir / "tests" / "repo"
+        pristine = task_dir / "tests" / "originals"
         for unit in spec["units"]:
             others = [u for u in spec["units"] if u["unit_id"] != unit["unit_id"]]
             run = run_task_verifier(
@@ -151,7 +152,7 @@ class _Restub:
         for u in self.others:
             by_file.setdefault(u["file"], []).append(u["qualname"])
         for file, qualnames in sorted(by_file.items()):
-            stubbed = (self.task_dir / "environment" / "app" / file).read_text("utf-8")
+            stubbed = (self.task_dir / "environment" / "overlay" / file).read_text("utf-8")
             original = (self.pristine / file).read_text("utf-8")
             module = cstx.parse(stubbed, file)
             edits = {q: _replace_with(_find_or_none(module, q)) for q in qualnames}
@@ -165,23 +166,27 @@ class LeakScanGate:
     name = "reconstruct.leak_scan"
 
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
-        """Scan ``environment/`` and ``instruction.md``."""
+        """Scan the emulated agent ``/app``, ``environment/`` and ``instruction.md``."""
         start = time.monotonic()
         spec = load_task_spec(task_dir)
-        env = task_dir / "environment"
-        problems = [
-            p.relative_to(task_dir).as_posix()
-            for p in sorted(env.rglob("*"))
-            if p.name in _FORBIDDEN_DIRS or p.suffix in {".pyc", ".pyo"}
-        ]
         needles: dict[str, str] = {}
-        pristine = task_dir / "tests" / "repo"
+        originals = task_dir / "tests" / "originals"
         for u in spec["units"]:
             needles[f"unit id {u['unit_id']}"] = u["unit_id"]
-            module = cstx.parse((pristine / u["file"]).read_text("utf-8"), u["file"])
+            module = cstx.parse((originals / u["file"]).read_text("utf-8"), u["file"])
             body = cstx.normalize_code(cstx.body_text(cstx.find_function(module, u["qualname"])))
             needles[f"body of {u['qualname']}"] = body
-        problems += scan_tree_for(env, needles, normalize=cstx.normalize_code)
+        with tempfile.TemporaryDirectory(dir=ctx.scratch_dir) as tmp:
+            view = emulate_container(task_dir, ctx, "environment", Path(tmp) / "app")
+            problems = forbidden_paths(view, "app")
+            problems += forbidden_paths(task_dir / "environment", "environment")
+            problems += [
+                f"app/{p}" for p in scan_tree_for(view, needles, normalize=cstx.normalize_code)
+            ]
+        problems += [
+            f"environment/{p}"
+            for p in scan_tree_for(task_dir / "environment", needles, normalize=cstx.normalize_code)
+        ]
         instruction = cstx.normalize_code((task_dir / "instruction.md").read_text("utf-8"))
         problems += [f"instruction.md: {k}" for k, v in sorted(needles.items()) if v in instruction]
         return gate_result(self.name, not problems, start, "; ".join(problems[:10]))

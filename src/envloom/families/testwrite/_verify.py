@@ -2,8 +2,9 @@
 
 Runs in the separate, no-network verifier container (stdlib + pytest only). Steps:
 
-1. Copy only the agent's test directory over the verifier's own copy of the repository, so agent
-   edits to library code have no effect (``conftest.py``, ``.pth`` and bytecode are dropped).
+1. The image is the repository base image minus the withheld tests; Harbor adds only the agent's
+   test directory (the artifact), so agent edits to library code have no effect. ``conftest.py``,
+   ``.pth`` and compiled files are scrubbed from that directory.
 2. Clean run: every agent test must pass on the unmodified code, else reward 0
    (``gate_failed: clean_run``).
 3. Brittleness: the tests must also pass on a semantics-preserving rewrite of the scope, else
@@ -33,8 +34,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-STRIP_NAMES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py", "__pycache__"})
-STRIP_SUFFIXES = frozenset({".pyc", ".pyo", ".pth", ".so", ".pyd"})
+#: Never copied from ``/app`` into the work tree (caches, VCS data, bytecode).
+SKIP_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache"})
+SKIP_SUFFIXES = frozenset({".pyc", ".pyo"})
+#: Removed from the agent's test directory (they would run code at collection time).
+SCRUB_NAMES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py"})
+SCRUB_SUFFIXES = frozenset({".pth", ".so", ".pyd"})
 
 #: Static patterns suggesting tests depend on source text rather than behavior (signals only).
 STATIC_FLAGS = {
@@ -60,13 +65,24 @@ def pytest_env() -> dict[str, str]:
     return env
 
 
-def sanitized_copy(src: Path, dst: Path) -> None:
-    """Copy the agent's test directory without bytecode, ``.pth`` or conftest files."""
+def copy_tree(src: Path, dst: Path) -> None:
+    """Copy ``src`` without caches, VCS data or bytecode (symlinks are copied as links)."""
 
     def ignore(_dir: str, names: list[str]) -> set[str]:
-        return {n for n in names if n in STRIP_NAMES or Path(n).suffix in STRIP_SUFFIXES}
+        return {n for n in names if n in SKIP_NAMES or Path(n).suffix in SKIP_SUFFIXES}
 
-    shutil.copytree(src, dst, ignore=ignore, symlinks=False)
+    shutil.copytree(src, dst, ignore=ignore, symlinks=True)
+
+
+def scrub(path: Path) -> list[str]:
+    """Delete conftest/``.pth``/compiled files below ``path``; returns what was removed."""
+    removed = []
+    if path.is_dir():
+        for p in sorted(path.rglob("*")):
+            if (p.name in SCRUB_NAMES or p.suffix in SCRUB_SUFFIXES) and not p.is_dir():
+                p.unlink()
+                removed.append(p.name)
+    return removed
 
 
 def junit_outcomes(xml_path: Path) -> tuple[set[str], set[str]]:
@@ -226,15 +242,15 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
     timings: dict[str, float] = {}
     try:
         with tempfile.TemporaryDirectory() as tmp:
+            # /app = base image fork minus withheld tests + the agent's test directory
+            # (the artifact). Library code there is pristine: agent edits never reach it.
             base = Path(tmp) / "base"
-            shutil.copytree(tests / "repo", base)
+            copy_tree(app, base)
             dst = base / out_rel
-            if dst.exists():
-                shutil.rmtree(dst)
-            if (app / out_rel).is_dir():
-                sanitized_copy(app / out_rel, dst)
-            else:
-                dst.mkdir(parents=True)
+            if dst.is_file():
+                dst.unlink()
+            dst.mkdir(parents=True, exist_ok=True)
+            scrubbed = scrub(dst)
             flags = static_flags(dst)
             total = float(spec["total_timeout_s"])
             clean = run_pytest(base, [out_rel], spec, total, [])
@@ -282,6 +298,7 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
             "infra_error_kind": None,
             "signals": {
                 "gate_failed": gate,
+                "scrubbed_files": scrubbed,
                 "tests_collected": collected,
                 "clean_failed": sorted(clean["failed"])[:10],
                 "static_flags": flags,
@@ -300,8 +317,8 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
             ],
             "regressions": {"count": 0, "tests": []},
             "infra_error": True,
-            "infra_error_kind": type(exc).__name__,
-            "signals": {"error": str(exc)[:500]},
+            "infra_error_kind": "verifier_crash",
+            "signals": {"error": f"{type(exc).__name__}: {exc}"[:500]},
             "timings": {"total_s": round(time.monotonic() - start, 3)},
         }
 

@@ -18,6 +18,11 @@ from envloom.families._common.harbor import (
     test_sh,
     verifier_dockerfile,
 )
+from envloom.families._common.overlay import (
+    add_overlay,
+    build_overlay,
+    overlay_dockerfile_lines,
+)
 from envloom.families._common.repo import (
     RepoIndices,
     Tree,
@@ -169,20 +174,20 @@ def _instruction(
     return "\n".join(lines) + "\n"
 
 
-def _blackbox_dockerfile(image: str, file: str) -> str:
-    compiled = f"{file}c"
-    return "\n".join(
-        [
-            f"FROM {image} AS impl",
-            "COPY blackbox/ /impl/",
-            "RUN (python3 -m compileall -q -b /impl || python -m compileall -q -b /impl)",
-            f"FROM {image}",
-            "WORKDIR /app",
-            "COPY app/ /app/",
-            f"COPY --from=impl /impl/{compiled} /app/{compiled}",
-            "",
-        ]
-    )
+def _blackbox_stage(image: str, file: str) -> list[str]:
+    """Build stage compiling the scope to sourceless bytecode with the image's own Python."""
+    return [
+        f"FROM {image} AS impl",
+        f"RUN (python3 -m compileall -q -b /app/{file} || python -m compileall -q -b /app/{file})",
+    ]
+
+
+def _drop_empty_test_files(tree: Tree, idx: RepoIndices, withheld: set[str]) -> Tree:
+    """Delete test files whose every test is withheld (``delete`` entries of the overlay)."""
+    by_file: dict[str, set[str]] = defaultdict(set)
+    for t in idx.tests_all:
+        by_file[node_file(t)].add(t)
+    return {rel: v for rel, v in tree.items() if not (rel in by_file and by_file[rel] <= withheld)}
 
 
 def _oracle_files(units: Sequence[Unit], pristine: Tree, output_dir: str) -> dict[str, bytes]:
@@ -241,13 +246,13 @@ def materialize_testwrite(
         withheld |= set(idx.covering(target.file, _scope_lines(target, idx, pristine)))
     elif knobs.existing_tests == "none":
         withheld |= set(idx.tests_all)
-    base_tree = withhold_tests(pristine, withheld)
-    agent_tree = dict(base_tree)
+    verifier_tree = _drop_empty_test_files(withhold_tests(pristine, withheld), idx, withheld)
+    agent_tree = dict(verifier_tree)
     placeholder = f"{cfg.output_dir}/README.md"
     agent_tree[placeholder] = (b"Write your tests in this directory (test_*.py).\n", False)
     image = cfg.base_image or ctx.repo_image(spec.repo_id).tag
-    env_dockerfile = environment_dockerfile(image)
-    blackbox: dict[str, bytes] = {}
+    stages: list[str] = []
+    extra: list[str] = []
     if knobs.visibility == "black_box":
         source = pristine[target.file][0]
         del agent_tree[target.file]
@@ -255,8 +260,15 @@ def materialize_testwrite(
             cstx.signature_stubs(source.decode("utf-8"), target.file).encode("utf-8"),
             False,
         )
-        blackbox[target.file] = source
-        env_dockerfile = _blackbox_dockerfile(image, target.file)
+        stages = _blackbox_stage(image, target.file)
+        extra = [f"COPY --from=impl /app/{target.file}c /app/{target.file}c"]
+    rav = spec.repo_asset_version
+    env_overlay, env_files = build_overlay(
+        pristine, agent_tree, base_image=image, repo_asset_version=rav
+    )
+    ver_overlay, ver_files = build_overlay(
+        pristine, verifier_tree, base_image=image, repo_asset_version=rav
+    )
 
     level = _rewrite_level(units)
     rewritten = rewrite_source(pristine[target.file][0].decode("utf-8"), level, target.file)
@@ -273,6 +285,7 @@ def materialize_testwrite(
         "output_dir": cfg.output_dir,
         "pythonpath": " ".join(roots),
         "packages": packages,
+        "artifacts": [cfg.output_dir],
         "per_test_timeout_s": cfg.verifier.per_test_timeout_s,
         "total_timeout_s": cfg.verifier.total_timeout_s,
         "min_mutant_timeout_s": cfg.verifier.min_mutant_timeout_s,
@@ -322,15 +335,18 @@ def materialize_testwrite(
         ),
     )
     task.add("instruction.md", _instruction(target, module, units, knobs, cfg.output_dir))
-    task.add("environment/Dockerfile", env_dockerfile)
-    task.add_tree("environment/app", agent_tree)
-    for rel, data in blackbox.items():
-        task.add(f"environment/blackbox/{rel}", data)
-    task.add("tests/Dockerfile", verifier_dockerfile(image))
+    task.add(
+        "environment/Dockerfile",
+        environment_dockerfile(
+            image, overlay_dockerfile_lines(env_overlay), stages=stages, extra=extra
+        ),
+    )
+    add_overlay(task, "environment", env_overlay, env_files)
+    task.add("tests/Dockerfile", verifier_dockerfile(image, overlay_dockerfile_lines(ver_overlay)))
+    add_overlay(task, "tests", ver_overlay, ver_files)
     task.add("tests/test.sh", test_sh(), executable=True)
     task.add("tests/verify.py", verify)
     task.add("tests/spec.json", json.dumps(verifier_spec, indent=1, sort_keys=True) + "\n")
-    task.add_tree("tests/repo", base_tree)
     task.add(f"tests/rewrite/{target.file}", rewritten)
     task.add("solution/solve.sh", solve_sh(), executable=True)
     for rel, data in _oracle_files(units, pristine, cfg.output_dir).items():

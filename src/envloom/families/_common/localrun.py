@@ -1,8 +1,9 @@
 """Run a materialized task's verifier through ``ctx.sandbox`` (oracle/nop/determinism gates).
 
-This mimics what Harbor does without Docker: the agent tree (``environment/app``), optionally
-with the oracle solution applied by ``solution/solve.sh``, is graded by ``tests/verify.py``. Both
-steps run in the sandbox; envloom itself only copies files.
+This mimics what Harbor does without Docker. A container's ``/app`` is emulated as the repository
+fork without hidden tests (the base image) plus the task's overlay. The agent view, optionally
+with ``solution/solve.sh`` applied, provides the artifacts; the verifier view receives them and
+is graded by ``tests/verify.py``. Code runs only in the sandbox; envloom itself copies files.
 """
 
 import json
@@ -16,6 +17,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from envloom.families._common.overlay import apply_overlay
+from envloom.families._common.repo import Tree, load_indices, read_tree
+from envloom.families._common.units import base_tree
 from envloom.families.base import GateContext
 from envloom.sandbox.base import ExecRequest
 from envloom.schemas.task import GateResult
@@ -24,6 +28,8 @@ from envloom.schemas.verifier import VerifierOutput
 __all__ = [
     "LocalRun",
     "comparable",
+    "emulate_container",
+    "forbidden_paths",
     "gate_result",
     "load_task_spec",
     "run_task_verifier",
@@ -46,6 +52,46 @@ def load_task_spec(task_dir: Path) -> dict[str, Any]:
     return data
 
 
+def _write_tree(tree: Tree, root: Path) -> None:
+    for rel, (data, executable) in sorted(tree.items()):
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        dst.chmod(0o755 if executable else 0o644)
+
+
+def emulate_container(task_dir: Path, ctx: GateContext, which: str, dest: Path) -> Path:
+    """Write what a container of ``task_dir`` would hold at ``/app`` into ``dest``.
+
+    ``which`` is ``"environment"`` (agent image) or ``"tests"`` (verifier image). The base image
+    is emulated as the fixture fork without hidden tests; then the overlay is applied. Build
+    steps beyond the overlay (black-box bytecode) are not emulated.
+    """
+    spec = load_task_spec(task_dir)
+    repo_id = str(spec["repo_id"])
+    _write_tree(base_tree(read_tree(ctx.repo_dir(repo_id)), load_indices(ctx, repo_id)), dest)
+    manifest = json.loads((task_dir / which / "overlay.json").read_text("utf-8"))
+    apply_overlay(dest, task_dir / which / "overlay", manifest)
+    return dest
+
+
+def _upload_artifacts(agent_app: Path, verifier_app: Path, artifacts: list[str]) -> None:
+    """Harbor semantics: an existing artifact replaces the path; a missing one is skipped."""
+    for rel in artifacts:
+        src, dst = agent_app / rel, verifier_app / rel
+        if not src.exists():
+            continue
+        if dst.is_dir():
+            shutil.rmtree(dst)
+        elif dst.exists():
+            dst.unlink()
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
 def run_task_verifier(
     task_dir: Path,
     ctx: GateContext,
@@ -53,14 +99,14 @@ def run_task_verifier(
     with_solution: bool,
     edit_app: Callable[[Path], None] | None = None,
 ) -> LocalRun:
-    """Grade the agent tree of ``task_dir`` (optionally solved/edited) with its verifier.
+    """Grade the agent view of ``task_dir`` (optionally solved/edited) with its verifier.
 
     Args:
         task_dir: A materialized task directory.
-        ctx: Gate context providing the sandbox and repository image.
+        ctx: Gate context providing the sandbox, the repository and its image.
         with_solution: Apply ``solution/solve.sh`` first (the oracle).
-        edit_app: Optional in-process edit of the agent tree (file copies only, never code
-            execution), applied after the solution.
+        edit_app: Optional in-process edit of the agent's ``/app`` (file copies only, never
+            code execution), applied after the solution.
     """
     spec = load_task_spec(task_dir)
     image = ctx.repo_image(str(spec["repo_id"]))
@@ -68,8 +114,7 @@ def run_task_verifier(
     start = time.monotonic()
     with tempfile.TemporaryDirectory(dir=ctx.scratch_dir) as tmp:
         root = Path(tmp)
-        app_dir = root / "app"
-        shutil.copytree(task_dir / "environment" / "app", app_dir)
+        app_dir = emulate_container(task_dir, ctx, "environment", root / "app")
         if with_solution:
             sol_work = root / "sol"
             sol_work.mkdir()
@@ -93,8 +138,8 @@ def run_task_verifier(
         if edit_app is not None:
             edit_app(app_dir)
         work = root / "verify"
-        work.mkdir()
-        shutil.copytree(app_dir, work / "app")
+        verifier_app = emulate_container(task_dir, ctx, "tests", work / "app")
+        _upload_artifacts(app_dir, verifier_app, [str(a) for a in spec["artifacts"]])
         shutil.copytree(task_dir / "tests", work / "tests")
         res = ctx.sandbox.exec(
             ExecRequest(
@@ -157,3 +202,15 @@ def scan_tree_for(
             if needle and needle in text:
                 findings.append(f"{path.relative_to(root).as_posix()}: {label}")
     return findings
+
+
+_FORBIDDEN = frozenset({".git", "__pycache__", ".hg", ".svn"})
+
+
+def forbidden_paths(root: Path, label: str) -> list[str]:
+    """VCS directories and bytecode below ``root`` (they can carry removed code)."""
+    return [
+        f"{label}/{p.relative_to(root).as_posix()}"
+        for p in sorted(root.rglob("*"))
+        if p.name in _FORBIDDEN or p.suffix in {".pyc", ".pyo"}
+    ]
