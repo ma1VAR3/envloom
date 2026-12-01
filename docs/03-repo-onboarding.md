@@ -150,6 +150,9 @@ Choices made where this spec was silent:
 - **Feasibility.** Hard: installs offline, clean pass rate, flaky fraction, suite runtime, repo image (built and
   source only under `/app`), rename equivalence. Soft (→ review): license (report-only for private repos), test
   count, line coverage, `api_doc_coverage`, hidden-subset runtime, size. Score = weighted share of passed checks.
+  `api_doc_coverage` counts public functions *and methods* against prose docs in the tree; it understates
+  documentation of autodoc-heavy projects (see [P1 results](spikes/P1-onboarding-results.md)) and should be
+  revisited before Phase 2.
 - **Docs index.** One `envloom.schemas.DocPassage` per JSONL line; prose passages carry exact character offsets;
   headings stay with the content that follows them.
 - **Curated registry.** `src/envloom/onboarding/curated.yaml` (≥ 10 repos pinned to commit SHAs);

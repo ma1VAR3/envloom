@@ -12,35 +12,35 @@ repos:
     ref: 3.3.3
     commit: d90d38b283efaece7ac7cace7050ba55cb82abe5
     license: MIT
-    expected: unverified
+    expected: accept
     notes: Parsing toolkit; large behavior-dense suite; Sphinx docs.
   - name: markdown
     url: https://github.com/Python-Markdown/markdown.git
     ref: 3.11.2
     commit: b41e0aaf1181f1a8cb200cf5a815aad7c0020d23
     license: BSD-3-Clause
-    expected: unverified
+    expected: review
     notes: Python-Markdown; MkDocs docs.
   - name: dateutil
     url: https://github.com/dateutil/dateutil.git
     ref: 4.0.0
     commit: a78cbd81d5d03b5f126eb36edb92bca78972c804
     license: Apache-2.0 OR BSD-3-Clause
-    expected: unverified
+    expected: accept
     notes: python-dateutil; dual licensed; setuptools-scm version.
   - name: marshmallow
     url: https://github.com/marshmallow-code/marshmallow.git
     ref: 4.3.1
     commit: c7b559a1fa3aba57ca6dba0ab336841c5038a782
     license: MIT
-    expected: unverified
+    expected: accept
     notes: Object serialization; Sphinx docs.
   - name: jinja
     url: https://github.com/pallets/jinja.git
     ref: 3.1.6
     commit: 15206881c006c79667fe5154fe80c01c65410679
     license: BSD-3-Clause
-    expected: unverified
+    expected: review
     notes: Jinja2 template engine; depends on MarkupSafe.
   # --- new candidates (Q-07) ---
   - name: attrs
@@ -48,33 +48,33 @@ repos:
     ref: 26.1.0
     commit: 7bfc49e9b22d5ba25b6e429524c3d49fee27cb36
     license: MIT
-    expected: unverified
+    expected: accept
     notes: Two import packages (attr, attrs); hatch-vcs version; hypothesis-based tests.
   - name: more-itertools
     url: https://github.com/more-itertools/more-itertools.git
     ref: v11.2.1
     commit: 4aeb4338ae1407d8da9723e86da99efeb446f719
     license: MIT
-    expected: unverified
+    expected: accept
     notes: Many small, well-documented functions; unittest-style tests run under pytest.
   - name: sqlparse
     url: https://github.com/andialbrecht/sqlparse.git
     ref: 0.6.1
     commit: 09dbe1eec31ed1b3cd05366748865f11ba427d32
     license: BSD-3-Clause
-    expected: unverified
+    expected: review
     notes: Non-validating SQL parser; Sphinx docs.
   - name: tomlkit
     url: https://github.com/python-poetry/tomlkit.git
     ref: 0.15.3
     commit: d2aa305673a01eafd0edda54ef07ebcb8902f4d4
     license: MIT
-    expected: unverified
+    expected: review
     notes: Style-preserving TOML library; toml-test data as a git submodule.
   - name: click
     url: https://github.com/pallets/click.git
     ref: 8.5.1
     commit: cf19179e8e2fd54c601378cec9e0d21bb12b6fb1
     license: BSD-3-Clause
-    expected: unverified
+    expected: accept
     notes: CLI toolkit; large suite; Sphinx docs.
