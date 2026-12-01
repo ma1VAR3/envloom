@@ -11,13 +11,20 @@ from pydantic import AwareDatetime, Field, JsonValue, TypeAdapter
 
 from envloom.schemas._base import Record, VersionedRecord
 from envloom.schemas.rollout import RolloutResult
+from envloom.schemas.task import GateResult
 
 __all__ = [
     "EVENT_ADAPTER",
     "CandidateRecord",
     "Event",
     "ExplorationAdjustedEvent",
+    "GateResultEvent",
+    "GateResultPayload",
     "HoldoutProbeRequestedEvent",
+    "JobProgressEvent",
+    "JobProgressPayload",
+    "LLMCostEvent",
+    "LLMCostPayload",
     "MaterializeFailedEvent",
     "MaterializedEvent",
     "ModelUpdatedEvent",
@@ -207,6 +214,67 @@ class NoteEvent(_EventBase):
     payload: NotePayload
 
 
+class JobProgressPayload(Record):
+    """Payload of ``job_progress`` (``docs/17`` §2.3): a status change or progress report."""
+
+    job_id: str
+    name: str
+    status: Literal["pending", "running", "succeeded", "failed", "cancelled"]
+    done: int = Field(default=0, ge=0)
+    total: int | None = Field(default=None, ge=0)
+    message: str = ""
+
+
+class JobProgressEvent(_EventBase):
+    """A job changed status or reported progress."""
+
+    type: Literal["job_progress"] = "job_progress"
+    payload: JobProgressPayload
+
+
+class GateResultPayload(Record):
+    """Payload of ``gate_result`` (``docs/11`` §1)."""
+
+    variant_id: str | None = None
+    task_id: str | None = None
+    family: str | None = None
+    result: GateResult
+
+
+class GateResultEvent(_EventBase):
+    """A validation gate finished on a task or candidate unit."""
+
+    type: Literal["gate_result"] = "gate_result"
+    payload: GateResultPayload
+
+
+class LLMCostPayload(Record):
+    """Payload of ``llm_cost`` (``docs/10`` §3): one LLM call and the running total."""
+
+    provider: str
+    model: str
+    family: str | None = None
+    role: str
+    tier: int = Field(ge=0, le=3)
+    cache_key: str
+    from_cache: bool
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    cache_read_tokens: int = Field(default=0, ge=0)
+    cost_usd: float | None = Field(default=None, ge=0.0)
+    """Cost of this call; ``0`` for cache hits, ``None`` when unknown (no price configured)."""
+    total_cost_usd: float = Field(default=0.0, ge=0.0)
+    """Spend of this client so far, counted against ``budget_usd``."""
+    budget_usd: float | None = Field(default=None, ge=0.0)
+
+
+class LLMCostEvent(_EventBase):
+    """An LLM call was made or served from the record/replay cache."""
+
+    type: Literal["llm_cost"] = "llm_cost"
+    payload: LLMCostPayload
+
+
 Event = Annotated[
     SessionStartedEvent
     | PolicyAdvancedEvent
@@ -218,7 +286,10 @@ Event = Annotated[
     | HoldoutProbeRequestedEvent
     | ExplorationAdjustedEvent
     | SnapshotEvent
-    | NoteEvent,
+    | NoteEvent
+    | JobProgressEvent
+    | GateResultEvent
+    | LLMCostEvent,
     Field(discriminator="type"),
 ]
 """Any event-log record, discriminated by ``type``."""

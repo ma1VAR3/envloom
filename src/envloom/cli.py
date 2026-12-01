@@ -27,6 +27,7 @@ from envloom.reports import (
     write_report_files,
 )
 from envloom.schemas import RepoProfile, Task, Unit, export_json_schemas
+from envloom.workspace import Workspace
 
 app = typer.Typer(
     name="envloom",
@@ -77,6 +78,41 @@ def schemas_export(
     """Write the JSON Schema of every persisted model."""
     for path in export_json_schemas(out_dir):
         typer.echo(str(path))
+
+
+@app.command("init")
+def init_cmd(
+    location: Annotated[str, typer.Argument(help="Workspace directory or storage URL.")],
+    config: Annotated[
+        Path | None, typer.Option("--config", "-c", help="YAML config to write into the workspace.")
+    ] = None,
+) -> None:
+    """Create a new workspace (writes envloom.yaml and migrates the catalog)."""
+    try:
+        with Workspace.init(location, config=config) as ws:
+            typer.echo(f"initialized workspace at {ws.storage.url}")
+    except EnvloomError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from None
+
+
+catalog_app = typer.Typer(help="Workspace catalog (index) maintenance.")
+app.add_typer(catalog_app, name="catalog")
+
+
+@catalog_app.command("migrate")
+def catalog_migrate(
+    workspace: Annotated[
+        str, typer.Option("--workspace", "-w", help="Workspace directory or storage URL.")
+    ] = ".",
+) -> None:
+    """Upgrade the catalog schema to the current version (idempotent)."""
+    try:
+        with Workspace.open(workspace) as ws:  # opening runs the migrations
+            typer.echo(f"catalog of {ws.storage.url} is up to date")
+    except EnvloomError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from None
 
 
 # --- reports (docs/11 §5) --------------------------------------------------------------------
