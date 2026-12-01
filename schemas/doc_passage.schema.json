@@ -1,0 +1,92 @@
+{
+  "additionalProperties": false,
+  "description": "One documentation passage: a line of ``docs_index.jsonl`` (``docs/03`` \u00a72 step 7).\n\nOffsets are character offsets into the file's UTF-8 text (``end`` exclusive), so\n``text == file_text[start:end]`` for prose passages. For docstrings, ``text`` is the cleaned\ndocstring and the offsets span the string literal.",
+  "properties": {
+    "end": {
+      "minimum": 0,
+      "title": "End",
+      "type": "integer"
+    },
+    "grounding": {
+      "default": true,
+      "title": "Grounding",
+      "type": "boolean"
+    },
+    "heading": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Heading"
+    },
+    "line_end": {
+      "minimum": 1,
+      "title": "Line End",
+      "type": "integer"
+    },
+    "line_start": {
+      "minimum": 1,
+      "title": "Line Start",
+      "type": "integer"
+    },
+    "passage_id": {
+      "pattern": "^d-[0-9a-f]{12}$",
+      "title": "Passage Id",
+      "type": "string"
+    },
+    "path": {
+      "title": "Path",
+      "type": "string"
+    },
+    "source": {
+      "enum": [
+        "sphinx",
+        "mkdocs",
+        "markdown",
+        "readme",
+        "docstrings",
+        "other"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "start": {
+      "minimum": 0,
+      "title": "Start",
+      "type": "integer"
+    },
+    "symbol": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Symbol"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "passage_id",
+    "source",
+    "path",
+    "start",
+    "end",
+    "line_start",
+    "line_end",
+    "text"
+  ],
+  "title": "DocPassage",
+  "type": "object"
+}
