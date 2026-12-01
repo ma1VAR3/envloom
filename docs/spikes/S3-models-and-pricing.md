@@ -33,15 +33,30 @@ average 30K-token prompt, i.e. ~1.5M input tokens and ~25K output tokens per rol
 At ~$0.15–0.20 per rollout, **$50/month buys ~250–330 cheap rollouts**. That covers E2 (designed variants, 2
 profiles, 4 rollouts each, 2–3 repos) if we limit it to ~150 rollouts per profile.
 
+## Update (2026-11-30): live OpenRouter model list
+
+`GET https://openrouter.ai/api/v1/models` (no key needed) on 2026-11-30 shows:
+
+| Model id | Input / output per M | Context listed |
+|---|---|---|
+| `qwen/qwen3.8-27b` | **$0.06 / $1.96** | 1,024,000 (native is 262K; check the served limit) |
+| `qwen/qwen3-14b` | $0.12 / $0.24 | 40,960 |
+| `anthropic/claude-haiku-5.5` | $0.10 / $0.50 (`:batch` $0.05 / $0.25) | 1,000,000 |
+
+Qwen3-8B is not listed. With the same 1.5M-input / 25K-output rollout as above, Qwen3.8-27B via OpenRouter costs
+**≈ $0.14 per rollout**: the cheapest option, without the 41K context limit. That supersedes recommendation 1
+below. Haiku 5.5 is also served by OpenRouter, so one OpenRouter key covers every development profile.
+
 ## Recommendations
 
-1. **Keep Qwen3-14B via OpenRouter + mini-swe-agent as the student proxy (D-14).** Constraint: 41K context.
+1. ~~Keep Qwen3-14B as the student proxy~~ → **superseded by the update above: Qwen3.8-27B via OpenRouter is the
+   main calibration proxy; Qwen3-14B is the small-student check.** Original text: Constraint: 41K context.
    Calibration variants stay small (n ≤ ~6 units, hints allowed) with step caps around 40. Record the context
    limit in the profile (`limits.max_context_tokens: 40000`).
 2. **Haiku 5.5 is the main second profile.** It is as cheap as the student proxy per input token, supports
    caching, and has a large context.
-3. **Qwen3.8-27B only for small, targeted runs** (cost ~5×), e.g. checking that difficulty ordering transfers.
-4. **Stand-in checkpoint ladder (E3):** Qwen3-8B → Qwen3-14B → Haiku 5.5 (→ Sonnet 5.5 for a handful). Verify
+3. ~~Qwen3.8-27B only for small, targeted runs~~ (the ~5× cost applied to Groq only; superseded).
+4. **Stand-in checkpoint ladder (E3):** Qwen3-14B → Qwen3.8-27B → Haiku 5.5 (→ Sonnet 5.5 for a handful). Verify
    Qwen3-8B hosting and price before E3.
 5. **Next step (needs approval + API keys):** a 10-rollout smoke test, ≈ $2: 5 × Qwen3-14B and 5 × Haiku 5.5 on
    one tiny task. Check tool-calling reliability in mini-swe-agent, real token counts, and whether the 41K

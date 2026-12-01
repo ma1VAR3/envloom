@@ -195,10 +195,12 @@ Each entry: decision, reasoning, consequences. Cite by ID elsewhere.
 - **Decision:** Development calibration uses paid cheap APIs; **no local models**, no free tiers for real
   measurements (free tiers allow far fewer tokens/requests per day than one long agent rollout needs; local
   Macs process long prompts too slowly). Profiles:
-  - **Student proxy (main):** Qwen3-14B (dense, Apache-2.0) in the **mini-swe-agent** harness — cheap to
-    fine-tune later (LoRA SFT on one GPU, RL on a small node). Native context is 32K (risk: long tasks must fit).
-    Hosting and price to verify ([Q-04](15-open-questions-and-risks.md)). Fallback: Qwen3.8-27B (Apache-2.0,
-    262K context, hosted on Groq per a Nov 2026 snapshot) if Qwen3-14B is too weak or not hosted.
+  - **Calibration proxy (main, updated 2026-11-30):** **Qwen3.8-27B** (dense, Apache-2.0) via **OpenRouter** in
+    the **mini-swe-agent** harness. OpenRouter lists it at $0.06 / $1.96 per M input/output tokens with a very
+    large context (verify the served limit). Agent rollouts are input-dominated, so this is the cheapest option
+    (~$0.14 per rollout) and avoids the context limit of Qwen3-14B ([S3](spikes/S3-models-and-pricing.md)).
+  - **Small-student check:** Qwen3-14B via OpenRouter ($0.12 / $0.24, ~41K context). It is cheaper to fine-tune
+    later (LoRA SFT on one GPU), so it stays in the plan for the GPU pilot and small calibration checks.
   - **Baseline model for later training comparisons:** Ai2 SERA-14B (Qwen3-14B fine-tuned for SWE agents,
     41.7% SWE-bench Verified per its card, Python-validated).
   - **Second profile:** Claude Haiku 5.5 (`claude-haiku-5-5`) in Claude Code — $0.10/$0.50 per M input/output
