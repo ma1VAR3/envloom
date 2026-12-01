@@ -39,6 +39,7 @@ def test_flat_layout_with_metadata(tmp_path: Path) -> None:
     )
     (tmp_path / "requirements").mkdir()
     (tmp_path / "requirements" / "tests.txt").write_text("pytest\n")
+    (tmp_path / "requirements" / "tests37.txt").write_text("pytest==4\n")
     (tmp_path / "tox.ini").write_text("[testenv]\ndeps =\n    pytest>=7\n    -r req.txt\n    {x}\n")
     layout = discover_layout(tmp_path)
     assert layout.packages == ["foo_bar"] and layout.modules == []
@@ -88,6 +89,7 @@ def f(attr_name, obj, **kw):
     mock = "attr.validators.instance_of"
     path = "src/attr/data.txt"
     mod = importlib.import_module("attr")
+    code = "from attr.validators import x"
     g(attr=1)
     return attr.s, version("python-attrs")
 '''
@@ -98,6 +100,7 @@ def f(attr_name, obj, **kw):
     assert '"""Module for acme_attr. >>> import acme_attr"""' in out
     assert 'getattr(obj, "attr")' in out and "obj.attr" in out and "g(attr=1)" in out
     assert '"acme_attr.validators.instance_of"' in out and '"src/acme_attr/data.txt"' in out
+    assert '"from acme_attr.validators import x"' in out
     assert 'import_module("acme_attr")' in out and 'version("acme_attr")' in out
     assert "return acme_attr.s" in out and "attr_name" in out
 

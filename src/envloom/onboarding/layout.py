@@ -217,7 +217,9 @@ def discover_layout(root: Path) -> ProjectLayout:
     for pattern in _REQ_PATTERNS:
         for path in sorted(root.glob(pattern)):
             rel = path.relative_to(root).as_posix()
-            if path.is_file() and rel not in req_files and "doc" not in path.name:
+            # ``tests37.txt``-style files pin an old interpreter's dependency set: skip them.
+            versioned = re.search(r"\d+\.txt$", path.name) is not None
+            if path.is_file() and rel not in req_files and "doc" not in path.name and not versioned:
                 req_files.append(rel)
 
     return ProjectLayout(

@@ -5,7 +5,8 @@ The library's import packages are renamed (``pyparsing`` → ``acme_parsing``) a
 is rewritten so the fork behaves exactly like the original:
 
 * Python files are transformed with libcst: import statements, names bound by ``import <pkg>``,
-  dotted/path-like string literals (``"pkg.mod:func"``, ``"src/pkg/data"``), docstrings (doctests),
+  dotted/path-like string literals (``"pkg.mod:func"``, ``"src/pkg/data"``), strings containing an
+  import statement for the package (generated code), docstrings (doctests),
   comments, and the first argument of module/distribution lookups (``import_module("pkg")``,
   ``version("dist-name")``).
 * Text files (docs, configs, ``MANIFEST.in``) get a whole-word replacement.
@@ -180,6 +181,9 @@ class _Renamer(cst.CSTTransformer):
         self.bound = bound
         self.docstrings = docstrings
         self.word = _word_re(names)
+        alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+        # Generated code such as ``"from jinja2.runtime import "`` (template compilers).
+        self.import_stmt = re.compile(rf"\b(?:from|import)\s+(?:{alts})(?![A-Za-z0-9_])")
         self._skip: set[int] = set()
 
     # --- imports
@@ -229,6 +233,7 @@ class _Renamer(cst.CSTTransformer):
         rewrite = (
             id(original_node) in self.docstrings
             or ">>>" in content
+            or self.import_stmt.search(content) is not None
             or (
                 _PATHLIKE.match(content) is not None
                 and content not in self.names

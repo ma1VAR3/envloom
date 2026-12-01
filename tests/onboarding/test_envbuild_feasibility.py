@@ -46,14 +46,14 @@ def _layout() -> ProjectLayout:
 
 def test_candidates_and_dockerfile() -> None:
     cands = env_candidates(_layout(), pretend_version="1.2.3")
-    assert [c.label for c in cands] == ["full", "extras", "bare"]
+    assert [c.label for c in cands] == ["full", "test_requirements", "extras", "bare"]
     full = render_dockerfile(cands[0])
     assert full.startswith(f"FROM {BASE_IMAGES['3.12']}")
     assert '".[test]" "--group" "dev" "-r" "requirements/test.txt" "pytest>=7"' in full
     assert "rm -rf" not in full and 'SETUPTOOLS_SCM_PRETEND_VERSION="1.2.3"' in full
     assert 'pip uninstall -y "acme_x"' in full and "--mount=type=bind" in full
     assert render_dockerfile(cands[0]) == full  # deterministic
-    bare = render_dockerfile(cands[2])
+    bare = render_dockerfile(cands[3])
     assert '"."' in bare and "--group" not in bare
     assert base_image_digest(cands[0]).startswith("sha256:")
     minimal = ProjectLayout(dist_name="x", import_root=".", packages=["x"])

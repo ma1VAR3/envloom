@@ -104,7 +104,11 @@ class EnvCandidate:
 def env_candidates(
     layout: ProjectLayout, *, pretend_version: str | None = None
 ) -> list[EnvCandidate]:
-    """Install candidates from richest to most minimal (deduplicated)."""
+    """Install candidates from richest to most minimal (deduplicated).
+
+    ``full`` (extras, groups, all requirement files, tox deps) → ``test_requirements`` (extras,
+    groups, test requirement files) → ``extras`` → ``bare``.
+    """
     bare = EnvCandidate(
         label="bare",
         python=choose_python(layout.requires_python),
@@ -124,9 +128,14 @@ def env_candidates(
         requirement_files=tuple(layout.requirement_files),
         extra_requirements=tuple(_safe(layout.tox_deps)),
     )
+    test_reqs = replace(
+        extras_only,
+        label="test_requirements",
+        requirement_files=tuple(f for f in layout.requirement_files if "test" in f),
+    )
     out: list[EnvCandidate] = []
     seen: set[tuple[object, ...]] = set()
-    for cand in (full, extras_only, bare):
+    for cand in (full, test_reqs, extras_only, bare):
         key = (cand.extras, cand.groups, cand.requirement_files, cand.extra_requirements)
         if key not in seen:
             seen.add(key)
@@ -153,7 +162,8 @@ def render_dockerfile(cand: EnvCandidate) -> str:
     for req in cand.requirement_files:
         install += ["-r", req]
     install += list(cand.extra_requirements)
-    build_reqs = " ".join(_q(r) for r in (*cand.build_requires, "wheel"))
+    # ``editables`` backs hatchling's editable builds; ``wheel`` old setuptools ones.
+    build_reqs = " ".join(_q(r) for r in (*cand.build_requires, "wheel", "editables"))
     lines = [
         f"FROM {BASE_IMAGES[cand.python]}",
         "ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore \\",
