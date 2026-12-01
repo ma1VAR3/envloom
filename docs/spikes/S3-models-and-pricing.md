@@ -47,6 +47,34 @@ Qwen3-8B is not listed. With the same 1.5M-input / 25K-output rollout as above, 
 **≈ $0.14 per rollout**: the cheapest option, without the 41K context limit. That supersedes recommendation 1
 below. Haiku 5.5 is also served by OpenRouter, so one OpenRouter key covers every development profile.
 
+## Smoke test results (2026-11-30)
+
+Tiny two-bug task (one visible, one hidden-only regression in a 2-function package), Harbor 0.27.0, local Docker,
+`mini-swe-agent` via OpenRouter, separate no-network verifier writing `reward.txt`, `reward.json` and `units.json`.
+Controls: `oracle` → reward 1 (both units solved), `nop` → reward 0 (both unsolved). 5 rollouts per model,
+plus one probe rollout. Costs are the values Harbor reports (OpenRouter pricing).
+
+| Model | Pass | Steps | Input tok (cached) | Output tok | Mean cost / rollout |
+|---|---|---|---|---|---|
+| `qwen/qwen3.8-27b` | 5/5 | 9–14 | 25–60K (≈85% cached) | 3.1–5.6K | $0.0094 |
+| `anthropic/claude-haiku-5.5` | 5/5 | 5–7 | 8–22K (≈70% cached) | 1.0–2.0K | $0.0011 |
+| `qwen/qwen3-14b` | 5/5 | 9–12 | 19–32K (no caching) | 1.8–3.7K | $0.0036 |
+
+Total spend: **≈ $0.08**.
+
+**What we learned**
+- Plumbing works end to end: key loading via `harbor run --env-file .env`, LiteLLM model slugs `openrouter/<id>`,
+  tool calling in mini-swe-agent for all three models, separate verifier, artifacts re-materialized at their
+  source path in the verifier, and per-unit `reward.json` values.
+- **Output tokens matter for Qwen3.8-27B.** It writes ~3–5K output tokens per short episode at $1.96/M, and
+  OpenRouter's prompt caching cuts its input cost. Haiku 5.5 was ~8× cheaper per rollout here, mostly because it
+  needed fewer steps. Re-measure on realistic tasks before fixing the cost model.
+- **The task was far too easy** (15/15). Real calibration variants must be much harder; the 41K context of
+  Qwen3-14B was not exercised.
+- **Verifier bug found:** `python -I` removes the working directory from `sys.path`, so hidden tests could not
+  import the package (a collection error, which scored every run 0). The fix is pytest `-o pythonpath=.`. docs/05
+  §4 now requires it, and the gates catch it (oracle must score 1).
+
 ## Recommendations
 
 1. ~~Keep Qwen3-14B as the student proxy~~ → **superseded by the update above: Qwen3.8-27B via OpenRouter is the
@@ -58,6 +86,5 @@ below. Haiku 5.5 is also served by OpenRouter, so one OpenRouter key covers ever
 3. ~~Qwen3.8-27B only for small, targeted runs~~ (the ~5× cost applied to Groq only; superseded).
 4. **Stand-in checkpoint ladder (E3):** Qwen3-14B → Qwen3.8-27B → Haiku 5.5 (→ Sonnet 5.5 for a handful). Verify
    Qwen3-8B hosting and price before E3.
-5. **Next step (needs approval + API keys):** a 10-rollout smoke test, ≈ $2: 5 × Qwen3-14B and 5 × Haiku 5.5 on
-   one tiny task. Check tool-calling reliability in mini-swe-agent, real token counts, and whether the 41K
-   context is enough. Update this note with measured numbers.
+5. ~~Smoke test~~ **done** (see results above). Next measurement: the same three models on a realistic bugfix
+   variant in Phase 1, which tests the 41K context and gives realistic step and token counts for the cost model.
