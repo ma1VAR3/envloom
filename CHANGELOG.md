@@ -7,6 +7,20 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Storage backends: `LocalStorage` (atomic writes) and `FsspecStorage` for any fsspec URL, including
+  S3-compatible stores (`envloom[s3]`), with an LRU-bounded local working-set cache for `materialize()`.
+- `SqlCatalog` on SQLAlchemy Core: SQLite (WAL) by default, PostgreSQL via `envloom[postgres]`, shipped
+  Alembic migrations, bulk upserts for large unit pools.
+- Event bus with background delivery and isolated sink failures; JSONL and callback sinks; new event
+  types `job_progress`, `gate_result` and `llm_cost`.
+- In-process job executor with `JobHandle` (status, progress, wait, cooperative cancel).
+- `envloom.plugins`: backends resolve from built-in names, `envloom.<group>` entry points or
+  `module:attr` paths.
+- LLM client with record/replay cache, per-family tier/role enforcement, budgets and cost events;
+  OpenAI-compatible (OpenRouter default) and Anthropic providers. Config: `llm.pricing`,
+  `llm.providers.*.api|timeout_s|max_retries`.
+- `Workspace.init`/`Workspace.open` over pluggable backends, `accept`/`reject`/`set_holdout`, family
+  contexts over real storage and catalog; `envloom init` and `envloom catalog migrate` commands.
 - Phase 0 interface stubs: pydantic schemas for every persisted object (repo profile, unit, variant
   spec, task, target profile, rollout result, `units.json` verifier output, event log, packet
   manifest/lockfile, export spec), configuration models with YAML layering, the `Family` protocol

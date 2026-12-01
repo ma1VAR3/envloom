@@ -25,6 +25,7 @@ __all__ = [
     "LLMDefaults",
     "LLMProviderConfig",
     "LoggingConfig",
+    "ModelPricing",
     "OnboardingConfig",
     "OnboardingThresholds",
     "ResourcesConfig",
@@ -141,10 +142,27 @@ class OnboardingConfig(Record):
 
 
 class LLMProviderConfig(Record):
-    """Connection settings for one LLM provider. Keys are read from environment variables only."""
+    """Connection settings for one LLM provider. Keys are read from environment variables only.
+
+    ``api`` selects the wire protocol: ``openai`` (OpenAI-compatible chat completions: OpenRouter,
+    vLLM, gateways) or ``anthropic`` (Messages API). When omitted it is inferred: a provider named
+    ``anthropic`` without a ``base_url`` uses ``anthropic``, everything else ``openai``. An empty
+    ``api_key_env`` means the endpoint needs no key (e.g. a local vLLM server).
+    """
 
     api_key_env: str
     base_url: str | None = None
+    api: Literal["openai", "anthropic"] | None = None
+    timeout_s: float = Field(default=120.0, gt=0)
+    max_retries: int = Field(default=2, ge=0)
+
+
+class ModelPricing(Record):
+    """Prices of one model in USD per million tokens, for budgets and dry runs (``docs/10``)."""
+
+    input_per_mtok: float = Field(ge=0.0)
+    output_per_mtok: float = Field(ge=0.0)
+    cache_read_per_mtok: float | None = Field(default=None, ge=0.0)
 
 
 class LLMDefaults(Record):
@@ -179,6 +197,8 @@ class LLMConfig(Record):
     defaults: LLMDefaults = Field(default_factory=LLMDefaults)
     cache: LLMCacheConfig = Field(default_factory=LLMCacheConfig)
     budget_usd: float = Field(default=10.0, ge=0.0)
+    # Used when a provider does not report the cost of a call (OpenRouter does); keyed by model ID.
+    pricing: dict[str, ModelPricing] = Field(default_factory=dict)
 
 
 class DifficultyPriors(Record):
