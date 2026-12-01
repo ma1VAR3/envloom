@@ -58,6 +58,17 @@ toy-scale RL; repo-scale, calibrated, generated training tasks are the gap.
 - **Oracle solution:** the withheld original killing tests. They must score ≥ the threshold, otherwise the variant is
   rejected (it would mean the units aren't killable with the given scope). **Nop:** no tests, so reward 0.
 
+**Task layout [DEFAULT, Phase 1].** As for `reconstruct` ([19 §3](19-reconstruct-family.md#3-materialized-task)),
+tasks ship a thin overlay on the repository base image instead of a copy of the repository:
+`environment/overlay.json` plus whole replacement files. Withheld tests are removed per test function;
+test files whose every test is withheld are listed in `delete`. The black-box view is part of the
+overlay: the scope's module is deleted and a `<module>.pyi` with signatures and docstrings is added, and a
+build stage compiles the module with the image's own Python (`compileall -b`) so the sourceless `.pyc` is
+importable and the agent can run its tests. The verifier image starts from the same base image with its
+own overlay (only the withheld tests removed, white box), so agent tests cannot import withheld tests;
+mutants are applied to the pristine library there. The bundle adds the rewritten scope
+(`tests/rewrite/`), and the oracle is the withheld killing tests (`solution/files/<output_dir>/`).
+
 ## 4. Composition
 
 Rule `fraction` ([04 §4](04-family-interface.md)): expected reward is the mean of per-mutant kill probabilities
@@ -70,7 +81,48 @@ Oracle passes threshold; nop scores 0; clean run of the oracle tests is determin
 by the oracle tests individually; the semantics-preserving rewrite of the scope passes the oracle tests; total
 verifier time ≤ budget (mutant runs × test time).
 
-## 6. Later [LATER]
+## 6. Phase 1 implementation choices [DEFAULT]
+
+- **Units.** Mutants come from any `envloom.mutation.base.MutantGenerator`; the family resolves the shared
+  libcst operators (`envloom.mutation.operators`) lazily. At most `max_mutants_per_function` (default 5)
+  are kept per function, picked with `rng("assets", repo_id, "testwrite", "select", file, qualname)`.
+  A mutant is validated in a sandbox batch against the tests covering its lines (falling back to the
+  function's lines): killed by at least one test that passes on the clean fork, not a timeout, no
+  collection error. Unit ID payload: file, qualname, operator, line span, original and replacement text.
+- **`n` is the spec's unit count.** All units of a variant must share one scope instance: one module
+  (`module`), one class's methods (`class`) or one function (`function`); checked at materialization.
+  Neighbors only widen the scope to `module`, which is always compatible.
+- **`existing_tests`.** The onboarding hidden split never ships. `full_minus_scope` withholds only the
+  variant's killing tests; `partial` also withholds every test covering the scope; `none` withholds all
+  tests. **Defaults:** `scope=module`, `visibility=white_box`, `existing_tests=full_minus_scope`,
+  `hint_level=1`, `pass_threshold=families.testwrite.pass_threshold` (0.8); reward mode `fraction`.
+  Hint level 2 names behaviors per function from the operators (e.g. "boundary conditions").
+- **Semantics-preserving rewrite.** A minimal, deterministic libcst rewrite inside the family
+  (`envloom.families.testwrite.rewrite`): locals of functions without `locals()`/`eval`-style
+  introspection are renamed `<name>_<k>`, comments are removed, and at level `full` docstrings are removed.
+  At build time each module's rewrite is validated against its covering tests (`full`, then
+  `keep_docstrings`); units in modules with no valid rewrite are rejected. It is a stand-in for the
+  shared rewrite utility of the bugfix pipeline.
+- **Verifier.** The agent's directory is scrubbed of `conftest.py`, `.pth` and compiled files. Clean run
+  failures (failures, errors, timeouts or a pytest exit code other than 0/5) give reward 0 with
+  `signals.gate_failed: "clean_run"`. An empty directory scores 0 (`no_tests`). A rewrite failure gives
+  reward 0 with `gate_failed: "brittle"`. Mutant runs use `-x`, one tree copy per worker
+  (`verifier.max_workers`, default 4), and run **all** agent tests rather than only covering ones,
+  because the coverage map covers the repository's tests, not the agent's. Timeout per mutant run
+  is `max(min_mutant_timeout_s, 10 x clean run)`; a timeout kills the mutant if the clean run took at
+  most `fast_clean_run_s` (default 20 s), otherwise the unit is `error`. Pytest exit codes 1 and 2
+  count as kills, 0/5 as survival, others as `error`. Static flags (`inspect.getsource`, `.py` file
+  access, `__file__`, code objects, `hashlib`, `linecache`, package data) are reported in
+  `signals.static_flags` and `signals.reads_library_source` without affecting the reward. Pytest runs
+  as for `reconstruct` ([19 §6](19-reconstruct-family.md)): `-B -s`, clean environment, no `-I`.
+  Crashes report `infra_error_kind: "verifier_crash"`.
+- **Binary composition** is a Poisson-binomial tail at `ceil(pass_threshold x n)` (`threshold_fraction`).
+- **Gates:** oracle (no gate fired, every unit killed, so fraction 1 >= threshold), nop (reward 0, all
+  unsolved), determinism (as reconstruct), rewrite (oracle tests not `brittle`), budget (oracle verifier
+  run <= half of `verifier.total_timeout_s`), and leak scan (no unit ID, withheld test definition,
+  `.git`/bytecode, or black-box source in the emulated agent `/app` or `environment/`).
+
+## 7. Later [LATER]
 
 Property-based test targets; flaky-test penalties; test readability scoring (would need an LLM judge, Tier 3);
 cross-module integration tests; test *repair* tasks (fix broken tests after an intended behavior change).
