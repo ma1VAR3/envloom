@@ -17,6 +17,8 @@ def test_defaults_match_spec() -> None:
     assert cfg.difficulty.priors.theta0_sd == 1.5
     assert cfg.families["detect"] == {"enabled": False}
     assert cfg.llm.cache.mode == "record"
+    assert cfg.llm.defaults.provider == "openrouter"
+    assert cfg.llm.providers["openrouter"].api_key_env == "OPENROUTER_API_KEY"
 
 
 def test_deep_merge_merges_mappings_and_replaces_others() -> None:

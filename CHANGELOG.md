@@ -15,6 +15,11 @@ All notable user-visible changes are documented here. The format follows
   runner. `Workspace` methods are explicit stubs naming their phase.
 - Canonical JSON, content-addressed ID constructors, and derived-seed RNGs.
 - `envloom schemas export` and generated JSON Schemas in `schemas/`.
+- `.env.example` documenting the environment variables envloom reads.
+
+### Changed
+- Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
+  the direct Anthropic provider remains available.
 
 ## [0.0.1] - 2026-11-30
 
