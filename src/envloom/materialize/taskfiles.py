@@ -5,7 +5,6 @@ timestamps, host paths or user names.
 """
 
 import json
-import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -14,7 +13,6 @@ from envloom.materialize import verifier_kit
 __all__ = [
     "KIT_FILENAME",
     "copy_kit",
-    "copy_tree",
     "toml_value",
     "write_file",
 ]
@@ -28,17 +26,6 @@ def write_file(path: Path, text: str, *, executable: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
     path.chmod(0o755 if executable else 0o644)
-
-
-def copy_tree(src: Path, dst: Path) -> None:
-    """Copy a tree byte for byte with fixed file modes (symlinks are skipped)."""
-    for path in sorted(src.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        target = dst / path.relative_to(src)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-        target.chmod(0o644)
 
 
 def copy_kit(directory: Path) -> Path:
