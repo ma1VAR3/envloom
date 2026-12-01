@@ -31,7 +31,7 @@ NOT change meaning.
 | Object | ID format | Derivation |
 |---|---|---|
 | Repo | `r-<slug>-<sha8>` | slug from name; sha8 = first 8 hex of SHA-256 over (source URL, pinned ref, source archive hash) |
-| Repo asset version | `ra-<sha12>` | hash of RepoProfile content + onboarding code version |
+| Repo asset version | `ra-<sha12>` | `envloom.onboarding.repo_asset_version(profile)`: hash of the content-defining profile fields (repo_id, pinned source, visibility, fork, env/image identities, split seed/ratio, artifact hashes) + `ONBOARDING_VERSION`; excludes status, holdout, timings, retrieval time, tool version and measurements |
 | Unit | `u-<sha12>` | hash of (repo asset version, family, unit payload — e.g. final patch, metadata that affects behavior) |
 | Variant spec | `vs-<sha16>` | hash of canonical JSON `{repo_asset_version, family, family_version, sorted unit ids, knobs}` |
 | Task | `t-<sha16>` | hash of the materialized directory tree (sorted paths + file bytes), excluding volatile files |
@@ -59,7 +59,8 @@ ws/
     profile.json                  # RepoProfile
     source/                       # pristine pinned source (read-only)
     fork/                         # renamed fork, clean ("gold") state
-    env/                          # Dockerfile(s), lock files, image digest record
+    env/                          # env image: Dockerfile (context = fork/), lock.txt, setup.json
+    base/                         # repo base image: Dockerfile (FROM env image), context/ (fork w/o hidden tests)
     indices/                      # function_index.json, coverage_map.json, tests_{all,visible,hidden}.txt,
                                   # docs_index.jsonl (envloom.schemas.assets; coverage.sqlite optional)
     reports/onboarding.md|json
@@ -98,7 +99,8 @@ RepoProfile:
   license: {spdx: str, files: [str], permissive: bool, notes: str}
   python: {version: str, requires: [str]}           # pinned dependency set (lock)
   fork: {namespace: str, rename_map: {old: new}}    # D-24
-  env: {base_image_digest: str, dockerfile_sha256: str, network: "none"|"allowlist"}
+  env: {base_image_digest: str, dockerfile_sha256: str, network: "none"|"allowlist",
+        env_image_tag, repo_image_tag, repo_image_digest, repo_dockerfile_sha256}   # 03 §2 step 3
   tests: {runner: "pytest", total: int, collected_ids_file: str, runtime_s: float,
           flaky: [test_id], excluded: [test_id], clean_pass_rate: float}
   split: {visible: [test_id] | file_ref, hidden: [test_id] | file_ref, seed: int, ratio: float}
@@ -112,6 +114,7 @@ RepoProfile:
   status: "onboarded"|"accepted"|"rejected"|"failed"
   holdout: bool                                     # D-09: reserved for overfitting detection
   timings: {...}; tool_version: str
+  artifact_sha256: {artifact_name: sha256}          # onboarding artifacts; part of the repo asset version
 ```
 
 ### 4.2 Unit (family-agnostic envelope)
@@ -179,12 +182,31 @@ RolloutResult:
   reward: float | null                 # as computed by the verifier for the configured mode
   units: [{unit_id, outcome: "solved"|"unsolved"|"error"}]   # from units.json
   regressions: int
-  infra_error: bool; infra_error_kind: str | null            # D-18: excluded from learning
+  infra_error: bool; infra_error_kind: InfraErrorKind | null # D-18: excluded from learning
   usage: {steps: int|null, input_tokens: int|null, output_tokens: int|null, wall_s: float|null, cost_usd: float|null}
   is_eval_only: bool                   # true for held-out probes (not used for gradient)
   trajectory_ref: str | null           # optional pointer to stored trajectory
   timestamp: datetime; worker_id: str | null
 ```
+
+`InfraErrorKind` [DECIDED, Phase 1] is a fixed vocabulary shared by sandbox backends (`ExecResult.infra_error`),
+runners, verifiers (`units.json`) and rollout results, so infra failures can be counted and compared across backends
+(`envloom.schemas._base.InfraErrorKind`):
+
+| Kind | Meaning |
+|---|---|
+| `image_build` | An image could not be built |
+| `image_pull` | A pre-built image could not be pulled |
+| `sandbox_start` | A sandbox/container could not be started (or files could not be copied in) |
+| `sandbox_lost` | A running sandbox disappeared (crashed, evicted, lifetime expired) |
+| `agent_timeout` | The runtime stopped the agent for infrastructure reasons (agent-caused timeouts are scored, not infra) |
+| `verifier_timeout` | The verifier exceeded its timeout while resource-starved |
+| `verifier_crash` | The verifier crashed outside agent code, or wrote invalid output |
+| `missing_output` | Expected output (reward files, junit, runner results) is missing |
+| `resource_exhausted` | Out of memory, disk or process limits |
+| `network` | Network failure between envloom/the runtime and the sandbox |
+| `provider_error` | The container or inference provider returned an error |
+| `other` | Anything else (the detail goes to logs/`infra_detail`) |
 
 ### 4.7 Event log record (JSONL)
 ```

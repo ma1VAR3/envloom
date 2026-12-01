@@ -39,6 +39,59 @@ All notable user-visible changes are documented here. The format follows
   shared by mutation-based families; `Family.eligible()`; `RepoProfile.visibility`; family contexts now
   expose storage-backed repo artifacts and the sandbox. `UnsafeLocalSandbox` for Docker-free tests
   only; the `minilib` fixture repository.
+- Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
+  onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
+  workspace summary, and task gate pass rates; written to workspace storage or local files.
+  CLI: `envloom report onboarding|assets|workspace|tasks` (JSON/JSONL inputs for now).
+- Cost dry-run v0: a packaged, dated price table (spike S3 prices, marked "verify") and token
+  assumptions, both overridable by file; estimates for rollouts (calibration or batch generation) and
+  build-time LLM roles with low/high ranges and checks against `llm.budget_usd` and a user budget;
+  `PricingRunnerCostEstimator` for `Runner.estimate_cost_usd`. CLI: `envloom cost estimate` (exits 1
+  when over budget).
+- `envloom.mutation`: `LibcstMutantGenerator` with the twelve bugfix operators (formatting-preserving,
+  one function per mutant, content-hashed IDs), `semantic_rewrite` (deterministic
+  semantics-preserving rewrites for decoys and the testwrite brittleness check), and helpers to apply
+  mutants, locate/replace functions and write unified diffs.
+- The `bugfix` family (`envloom.families.bugfix.Bugfix`, entry point `bugfix`): resumable asset builds
+  (killing tests from covering tests in batched sandbox runs, visible/hidden classification, two-judge
+  doc grounding of hidden units, LLM naturalization with an equivalence check, decoy units, rejection
+  reasons), knobs `stated_count`/`hint_level`/`decoys`, masked-unit dropping, and deterministic Harbor
+  0.27.0 task directories with a separate no-network verifier writing `reward.txt`, `reward.json` and
+  `units.json`.
+- Thin task overlays: tasks carry only whole replacement files (`environment/overlay/`) plus an
+  `OverlayManifest` (`overlay.json`) on top of one base image per repository; the stdlib-only
+  `envloom.materialize.verifier_kit` (verifier, oracle patcher, `apply_overlay`, batched pytest runs)
+  is copied into tasks.
+- `envloom.gates` (build, leak scan, license, nop, oracle, run through the sandbox) and
+  `envloom.materialize.pipeline.materialize_variant`, which materializes, runs common and family gates
+  plus resources and determinism checks, and returns a `Task` record.
+- `reconstruct` task family (docs/19): removable-function units validated in the sandbox, knobs
+  `keep_docstring`, `keep_tests_visible`, `stub_style` (raise/pass/delete) and `hint_level`,
+  deterministic Harbor 0.27.0 tasks, and gates for oracle, nop, determinism, per-unit observability
+  and leaks.
+- `testwrite` task family (docs/18): held-out mutant units from any `MutantGenerator`, knobs `scope`,
+  `visibility` (white/black box), `existing_tests`, `hint_level` and `pass_threshold`, a verifier
+  with clean-run, brittleness (semantics-preserving rewrite) and mutant-kill stages, and family
+  gates. Both families register through the `envloom.families` entry points.
+- Tasks of both families ship as a thin overlay (`environment/overlay.json` plus whole replacement
+  files) on top of the repository base image instead of a full copy of the repository.
+- `HarborSandbox` (backend kind `harbor`): content-addressed image builds, registry pulls and
+  isolated sessions on local Docker (copy-in, no network by default, CPU/memory/pids limits, timeouts).
+- Sandbox lifecycle API: `SandboxBackend.start(SandboxSpec) -> SandboxSession` (`exec`, `put`, `get`,
+  `stop`), `SandboxBackend.pull(ref)`, `ImageRef.registry_ref`, and the `check_network_isolation`
+  self-test every backend must pass.
+- Fixed `InfraErrorKind` vocabulary for `infra_error_kind` in rollout results, `units.json` and sandbox
+  results.
+- `HarborRunner`: runs Harbor 0.27.0 (`oracle`, `nop`, or a target profile's agent and model) on a task
+  and returns rollout results.
+- Repository onboarding (`envloom.onboarding.onboard_repo`): git/local/archive/PyPI/curated sources,
+  license detection, fork renaming, offline environment and repo base images, flaky detection,
+  per-test coverage map, function and docs indices (`DocPassage`), seeded visible/hidden split,
+  feasibility scoring and reports; resumable and deterministic. `repo_asset_version(profile)`,
+  `ensure_repo_image`, `strip_hidden_tests`.
+- Curated registry of 10 pinned public Python repositories (`list_curated`, `get_curated`,
+  `curated:<name>` refs).
+- `RepoProfile.artifact_sha256` and image fields on `RepoProfile.env`.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).

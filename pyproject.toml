@@ -66,6 +66,11 @@ postgres = [
     "psycopg[binary]>=3.2",
 ]
 
+[project.entry-points."envloom.families"]
+bugfix = "envloom.families.bugfix:Bugfix"
+reconstruct = "envloom.families.reconstruct:ReconstructFamily"
+testwrite = "envloom.families.testwrite:TestwriteFamily"
+
 [dependency-groups]
 dev = [
     "mypy>=1.11",
@@ -178,7 +183,11 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 source = ["envloom"]
 branch = true
-omit = ["src/envloom/_version.py"]
+omit = [
+    "src/envloom/_version.py",
+    # Executed only inside sandboxes (separate processes); covered by the onboarding pipeline tests.
+    "src/envloom/onboarding/container/*",
+]
 
 [tool.coverage.report]
 show_missing = true

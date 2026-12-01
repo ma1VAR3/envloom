@@ -17,6 +17,17 @@ in the catalog and summarized in reports.
 | `license` | License notices present in task tree | invalid |
 | family gates | e.g. bugfix per-unit observability ([05 §5](05-bugfix-family.md#5-family-specific-gates-at-materialization)) | invalid |
 
+Phase 1 implementation [DEFAULT] (`envloom.gates`, `envloom.materialize.pipeline`): gates emulate
+Harbor's flow through the `SandboxBackend` (base `/app` rebuilt from the clean fork, overlay applied,
+`solution/solve.py`, `tests/verify.py`; [04 §3a](04-family-interface.md#task-layout)). `leak_scan`
+reports a pattern only when it occurs more often than in the same file of the clean onboarded
+repository (a library may legitimately contain marker words), never flags image references in build
+metadata (`Dockerfile`, `overlay.json`), and also fails when a solution hunk's fixed text is already
+present. `determinism` materializes the spec a second time (same task ID) and runs the nop verifier
+twice (identical `units.json` without timings). `resources` uses the oracle run's duration.
+`wrong_solutions` is implemented as bugfix's `partial_oracle`; delete-the-body stubs are not yet
+checked. `GateResult.details_ref` carries a short explanation.
+
 ## 2. Anti-reward-hacking <a id="anti-hacking"></a>
 
 Defenses designed in (the bugfix verifier implements all of them):
@@ -53,10 +64,56 @@ sandboxing of import-time code is [LATER].
 - **session:** expected materialization CPU and (for information) the trainer's rollout cost per proposed batch.
 Commands with budgets refuse to start if the upper estimate exceeds the budget unless `--force`.
 
+### 4.1 Cost dry-run v0 (Phase 1) [DEFAULT]
+
+Implemented in `envloom.reports.cost` and `envloom.reports.pricing`; CLI `envloom cost estimate` (the v0 form of
+`envloom cost --plan …`, which arrives with workspaces).
+- **Prices:** a packaged, dated table `envloom/reports/pricing.yaml` with input/output $/Mtok per model (and
+  long-prompt tiers), every row carrying `as_of` and `source` from [S3](spikes/S3-models-and-pricing.md) and marked
+  **(verify)**. Keys are model IDs; `<provider>:<model>` rows apply to one provider only and take precedence.
+  Overrides: a file of the same shape (`--pricing FILE`, merged per model) and, always winning, a target profile's
+  own `pricing` when both input and output prices are set. Prices are never fetched live. Unknown prices give no
+  number and a warning (never `$0`); totals then say they exclude those lines.
+- **Tokens per rollout:** `envloom/reports/cost_defaults.yaml`, a range per rollout. *Low* = the largest usage
+  measured in the S3 smoke test (14 steps, 60K input, 5.6K output; per-model rows for the three smoke-tested
+  models). That task was trivially easy, so low is a floor. *High* = the S3 planning assumption (50 steps, 1.5M
+  input, 25K output, no caching). The average prompt per step (input / steps) selects long-prompt price tiers.
+  Cached-input fraction defaults to 0 (conservative) and is configurable. Replace both ends with measurements on
+  realistic variants once Phase 1 calibration runs exist.
+- **Build-time LLM:** per family and role (`build_llm` in the same file): share of candidate units needing the role
+  × calls per unit (low/high) × tokens per call. Defaults for `bugfix`: two grounding judges (Haiku 5.5 and
+  Qwen3.8-27B, half of candidates, 1–2 calls, 4K/0.5K tokens) and naturalization (Sonnet 5.5, every candidate, 1–2
+  calls, 3K/1K tokens). `testwrite` and `reconstruct` use no build-time LLM by default. A role is skipped when
+  `families.<f>.llm.<role>.enabled` is false; a string `families.<f>.llm.<role>.model` replaces the model.
+  Assumption files deep-merge over the defaults (mappings merge, lists replace).
+- **Estimators:** rollouts (calibration or batch generation: `n_tasks × rollouts_per_task × per-rollout cost`),
+  build-time LLM (`n_units` candidates per family), and a total with one line per item. CPU-hours for
+  onboarding/assets and session materialization are not estimated yet.
+- **Budget checks:** `llm.budget_usd` applies to build-time LLM lines only; the user's budget (`--budget`)
+  applies to the total. Each check reports `under` (high ≤ limit), `at_risk` (low ≤ limit < high) or `over`
+  (low > limit). Anything but `under` counts as exceeded: `enforce_budget()` raises `BudgetExceededError`
+  unless forced, and `envloom cost estimate` exits with status 1.
+- `PricingRunnerCostEstimator` implements `Runner.estimate_cost_usd` from the same tables (built-in `oracle`/`nop`
+  agents cost 0).
+
 ## 5. Reports
 
 All reports are Markdown + JSON (JSON is the source; Markdown is rendered from it), written under the relevant
 `reports/` folder. A UI can be built on the JSON later.
+
+**Reports v0 (Phase 1)** [DEFAULT]: pydantic models in `envloom.reports`, each with `schema_version` and a
+`report_type`, built by functions that take schema objects or a `Catalog` and written to `Storage` as
+`<prefix>.json` + `<prefix>.md` (`write_report`). Rendering is deterministic: sorted keys and rows, fixed number
+formats, and no timestamp unless the caller passes `generated_at`. Implemented: onboarding (per repo) and the
+multi-repo onboarding summary (`reports/onboarding_summary`), asset pool per (repo, family), workspace summary
+(`reports/workspace`), and the task gate report (gate pass rates, failures by gate, tasks by unit count). The asset
+report is family-agnostic: it reads the `Unit` envelope; operator comes from `features.op` (else `evidence.op`);
+naturalization, equivalence and grounding rates are read from the optional evidence keys of
+[05 §1.3](05-bugfix-family.md#13-unit-record-bugfix-payload) and shown as "—" when no unit carries them; capacity
+is shown as the number of distinct exclusivity keys among validated units (the most units one variant can hold).
+`envloom report onboarding|assets|workspace|tasks` reads JSON/JSONL files until the catalog backend is available.
+Report JSON Schemas are not yet exported with `envloom schemas export`. Session, export and data-card reports come
+with their phases.
 
 | Report | When | Contents |
 |---|---|---|
