@@ -12,6 +12,8 @@ units are dropped), and the verifier's determinism by the pipeline's ``determini
 
 import json
 import re
+import shutil
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +22,7 @@ from typing import Any
 from envloom.families.base import GateContext
 from envloom.gates.harness import read_task_metadata, run_task_verifier
 from envloom.materialize.layout import nodeid_key
+from envloom.materialize.overlay import agent_tree
 from envloom.schemas.task import GateResult
 
 __all__ = ["BugfixLeakGate", "PartialOracleGate", "UnitNopGate"]
@@ -117,12 +120,17 @@ class BugfixLeakGate:
 
         def run() -> tuple[bool, str]:
             config = _config(task_dir)
-            app = task_dir / "environment" / "app"
+            repo_id = str(read_task_metadata(task_dir).get("repo_id", ""))
+            tmp = Path(tempfile.mkdtemp(prefix="bugfix-leak-", dir=ctx.scratch_dir))
+            try:
+                app = agent_tree(task_dir, ctx, repo_id, tmp / "app")
+                texts = {
+                    p.relative_to(app).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+                    for p in sorted(app.rglob("*.py"))
+                }
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
             problems: list[str] = []
-            texts = {
-                p.relative_to(app).as_posix(): p.read_text(encoding="utf-8", errors="replace")
-                for p in sorted(app.rglob("*.py"))
-            }
             shipped = set(config.get("shipped_tests", []))
             shipped_keys = {(n.split("::", 1)[0], nodeid_key(n)) for n in shipped}
             for test in sorted(set(config["tests"]) - shipped):

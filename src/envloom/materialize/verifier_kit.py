@@ -6,14 +6,20 @@ three places:
 
 - ``tests/verify.py`` of a task calls :func:`verify_main` (the per-unit verifier, ``docs/05`` §4);
 - ``solution/solve.py`` calls :func:`apply_unified_diff` (the oracle);
+- runtimes that start the repo base image without building the task Dockerfile call
+  :func:`apply_overlay` (``python verifier_kit.py apply-overlay overlay.json overlay /app``);
 - at asset-build and materialization time envloom runs ``python verifier_kit.py batch job.json
   out.json`` inside the sandbox to execute many test runs in one container
   (:func:`run_batch`), so build-time and verify-time test execution are identical.
 
 Paths come from environment variables so the same scripts run under Harbor (defaults) and in
 envloom's sandbox emulation of Harbor's flow: ``ENVLOOM_APP_DIR`` (default ``/app``),
-``ENVLOOM_TESTS_DIR`` (default: this file's directory) and ``ENVLOOM_LOG_DIR`` (default
-``/logs/verifier``). Relative values resolve against the working directory.
+``ENVLOOM_TESTS_DIR`` (default: this file's directory), ``ENVLOOM_LOG_DIR`` (default
+``/logs/verifier``) and ``ENVLOOM_BASE_DIR`` (default ``/opt/base_app``, the verifier image's
+pristine copy of the base ``/app``). Relative values resolve against the working directory.
+
+``infra_error_kind`` is always one of :data:`INFRA_ERROR_KINDS`; details go to
+``signals["infra_detail"]``.
 """
 
 from __future__ import annotations
@@ -35,8 +41,11 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "BASE_COPY_DIR",
     "IGNORED_ARTIFACT_PATTERNS",
+    "INFRA_ERROR_KINDS",
     "KIT_VERSION",
+    "apply_overlay",
     "apply_unified_diff",
     "function_fingerprint",
     "function_node",
@@ -64,6 +73,27 @@ IGNORED_ARTIFACT_PATTERNS = (
 )
 
 _PASSING = ("passed", "skipped")
+_CACHES = ("__pycache__", "*.pyc", "*.pyo", ".pytest_cache")
+
+#: Where verifier images keep a pristine copy of the repo base image's ``/app`` (taken at image
+#: build time, before Harbor copies the agent's artifacts over ``/app``).
+BASE_COPY_DIR = "/opt/base_app"
+
+#: The only values a verifier may write as ``infra_error_kind`` (shared with the schemas).
+INFRA_ERROR_KINDS = (
+    "image_build",
+    "image_pull",
+    "sandbox_start",
+    "sandbox_lost",
+    "agent_timeout",
+    "verifier_timeout",
+    "verifier_crash",
+    "missing_output",
+    "resource_exhausted",
+    "network",
+    "provider_error",
+    "other",
+)
 _SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "TEMP", "TMP")
 _TAIL = 2000
 
@@ -380,6 +410,50 @@ def apply_unified_diff(patch: str, root: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Task overlays (one base image per repository, docs/04 §3a)
+# ---------------------------------------------------------------------------
+def _inside(root: Path, rel: str) -> Path:
+    target = (root / rel).resolve()
+    if target != root and root not in target.parents:
+        raise ValueError(f"overlay path escapes the root: {rel!r}")
+    return target
+
+
+def apply_overlay(manifest_path: Path, overlay_dir: Path, root: Path) -> list[str]:
+    """Apply a task overlay (``overlay.json`` + ``overlay/``) to a base tree at ``root``.
+
+    Copies every listed replacement file (checking its SHA-256), sets its mode and removes the
+    listed deletions. Runtimes that start the repo base image without building the task
+    Dockerfile call this at container start.
+
+    Returns:
+        The replaced relative paths.
+
+    Raises:
+        ValueError: On a hash mismatch or a path escaping ``root``.
+    """
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    root = Path(root).resolve()
+    written = []
+    for entry in manifest.get("files", []):
+        data = (Path(overlay_dir) / entry["path"]).read_bytes()
+        if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise ValueError(f"overlay file {entry['path']} does not match its sha256")
+        target = _inside(root, entry["path"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(int(entry.get("mode", 0o644)))
+        written.append(entry["path"])
+    for rel in manifest.get("delete", []):
+        target = _inside(root, rel)
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        elif target.exists() or target.is_symlink():
+            target.unlink()
+    return written
+
+
+# ---------------------------------------------------------------------------
 # Batch test runs (build time, inside the sandbox)
 # ---------------------------------------------------------------------------
 def run_batch(job: dict[str, Any], root: Path) -> dict[str, Any]:
@@ -452,8 +526,12 @@ def _artifact_signals(config: dict[str, Any], app: Path) -> dict[str, Any]:
     return signals
 
 
-def verify(config: dict[str, Any], app: Path, tests_dir: Path) -> dict[str, Any]:
+def verify(config: dict[str, Any], app: Path, tests_dir: Path, base: Path) -> dict[str, Any]:
     """Grade the agent's artifact under ``app`` and return the ``units.json`` document.
+
+    The graded tree is the pristine repo base (``base``: the base image's ``/app`` as built, before
+    artifacts were copied over it) plus the task's pristine test files (``tests/pristine``, which
+    include hidden tests) plus the agent's package directory from ``app``.
 
     ``config`` is the task's ``verifier_config.json`` (written by the family's materializer).
     """
@@ -466,10 +544,15 @@ def verify(config: dict[str, Any], app: Path, tests_dir: Path) -> dict[str, Any]
     work = Path(tempfile.mkdtemp(prefix="envloom-verify-"))
     repo = work / "repo"
     if not package.is_dir():
-        infra_kind = "artifact_missing"
+        infra_kind, signals["infra_detail"] = "missing_output", "artifact_missing"
+    elif not base.is_dir():
+        infra_kind, signals["infra_detail"] = "verifier_crash", "base_tree_missing"
     else:
         signals = _artifact_signals(config, app)
-        shutil.copytree(tests_dir / "repo", repo, symlinks=True)
+        shutil.copytree(base, repo, symlinks=True, ignore=shutil.ignore_patterns(*_CACHES))
+        pristine = tests_dir / "pristine"
+        if pristine.is_dir():
+            shutil.copytree(pristine, repo, dirs_exist_ok=True)
         dst = repo / config["package_dir"]
         if dst.exists():
             shutil.rmtree(dst)
@@ -485,9 +568,11 @@ def verify(config: dict[str, Any], app: Path, tests_dir: Path) -> dict[str, Any]
         if run["status"] == "timeout":
             infra_kind = "verifier_timeout"
         elif run["status"] == "no_junit" or run["exit_code"] in (3, 4):
-            infra_kind = "pytest_crash"
+            infra_kind, signals["infra_detail"] = "verifier_crash", f"pytest_{run['status']}"
         elif run["exit_code"] == 5:
-            infra_kind = "no_tests_collected"
+            infra_kind, signals["infra_detail"] = "verifier_crash", "no_tests_collected"
+        if infra_kind is not None:
+            signals["pytest_tail"] = run.get("tail", "")[-500:]
     outcomes: dict[str, str] = run["outcomes"]
     failing = sorted(t for t, o in outcomes.items() if o not in _PASSING)
     sources: dict[str, str | None] = {}
@@ -580,10 +665,11 @@ def verify_main() -> int:
     tests_dir = _env_path("ENVLOOM_TESTS_DIR", Path(__file__).resolve().parent)
     app = _env_path("ENVLOOM_APP_DIR", Path("/app"))
     log = _env_path("ENVLOOM_LOG_DIR", Path("/logs/verifier"))
+    base = _env_path("ENVLOOM_BASE_DIR", Path(BASE_COPY_DIR))
     log.mkdir(parents=True, exist_ok=True)
     config = json.loads((tests_dir / "verifier_config.json").read_text(encoding="utf-8"))
     try:
-        result = verify(config, app, tests_dir)
+        result = verify(config, app, tests_dir, base)
     except Exception as exc:  # the verifier must always produce a result
         result = {
             "schema_version": 1,
@@ -595,8 +681,8 @@ def verify_main() -> int:
             ],
             "regressions": {"count": 0, "tests": []},
             "infra_error": True,
-            "infra_error_kind": f"verifier_crash:{type(exc).__name__}",
-            "signals": {},
+            "infra_error_kind": "verifier_crash",
+            "signals": {"infra_detail": f"{type(exc).__name__}: {exc}"[:500]},
             "timings": {},
         }
     named: dict[str, float] = {
@@ -620,13 +706,20 @@ def verify_main() -> int:
 
 
 def main(argv: list[str]) -> int:
-    """Command line: ``verify`` | ``batch <job> <out> [root]`` | ``apply-patch <patch> <root>``."""
+    """Command line entry point.
+
+    ``verify`` | ``batch JOB OUT [ROOT]`` | ``apply-patch PATCH ROOT`` |
+    ``apply-overlay MANIFEST DIR ROOT``.
+    """
     if not argv or argv[0] == "verify":
         return verify_main()
     if argv[0] == "batch" and len(argv) in (3, 4):
         job = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
         out = run_batch(job, Path(argv[3]).resolve() if len(argv) == 4 else Path.cwd())
         Path(argv[2]).write_text(json.dumps(out, sort_keys=True), encoding="utf-8")
+        return 0
+    if argv[0] == "apply-overlay" and len(argv) == 4:
+        apply_overlay(Path(argv[1]), Path(argv[2]), Path(argv[3]))
         return 0
     if argv[0] == "apply-patch" and len(argv) == 3:
         apply_unified_diff(Path(argv[1]).read_text(encoding="utf-8"), Path(argv[2]))

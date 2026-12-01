@@ -7,12 +7,15 @@ are performed by :func:`envloom.materialize.pipeline.materialize_variant`.
 """
 
 import re
+import shutil
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from envloom.families.base import Gate, GateContext
 from envloom.gates.harness import read_task_metadata, run_task_verifier
+from envloom.materialize.overlay import OVERLAY_DIR, agent_tree
 from envloom.sandbox.base import EnvironmentSpec
 from envloom.schemas.task import GateResult
 
@@ -165,7 +168,7 @@ class LeakScanGate:
 
         def run() -> tuple[bool, str]:
             problems: list[str] = []
-            app = task_dir / "environment" / "app"
+            app = task_dir / "environment" / OVERLAY_DIR
             repo_id = str(read_task_metadata(task_dir).get("repo_id", ""))
             clean_root = ctx.repo_dir(repo_id) if repo_id else None
             for path in _agent_files(task_dir):
@@ -198,7 +201,7 @@ class LeakScanGate:
 
 
 class LicenseGate:
-    """License files recorded at onboarding are shipped in the agent tree."""
+    """License files recorded at onboarding are present in the agent's ``/app`` at start."""
 
     name = "license"
 
@@ -208,7 +211,12 @@ class LicenseGate:
         def run() -> tuple[bool, str]:
             repo_id = str(read_task_metadata(task_dir).get("repo_id", ""))
             files = ctx.repo(repo_id).license.files
-            missing = [f for f in files if not (task_dir / "environment" / "app" / f).is_file()]
+            tmp = Path(tempfile.mkdtemp(prefix="license-", dir=ctx.scratch_dir))
+            try:
+                app = agent_tree(task_dir, ctx, repo_id, tmp / "app")
+                missing = [f for f in files if not (app / f).is_file()]
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
             return not missing, ", ".join(f"missing {f}" for f in missing)
 
         return _timed(self.name, run)

@@ -1,12 +1,13 @@
 """Run a materialized task's verifier through a sandbox, emulating Harbor's flow.
 
-Harbor builds the agent environment, lets the agent (or the ``oracle``/``nop`` agent) act on
-``/app``, uploads the declared artifacts into a separate verifier container and runs
-``tests/test.sh``. Gates reproduce the parts that matter for validation without Harbor: the
-``/app`` tree is ``environment/app`` (optionally modified), the oracle runs ``solution/solve.py``,
-and ``tests/verify.py`` grades the result, all inside one sandbox call using the image built from
-``tests/Dockerfile`` (``docs/11`` §1). This relies on the task conventions in
-:mod:`envloom.materialize`.
+Harbor builds the agent environment (repo base image + task overlay), lets the agent (or the
+``oracle``/``nop`` agent) act on ``/app``, uploads the declared artifacts into a separate verifier
+container and runs ``tests/test.sh``. Gates reproduce the parts that matter for validation without
+Harbor: a container start is emulated by building the base image's ``/app`` from the clean fork
+(hidden tests removed) and applying the overlay; the oracle runs ``solution/solve.py`` and
+``tests/verify.py`` grades the result against the pristine base copy, all inside one sandbox call
+using the image built from ``tests/Dockerfile`` (``docs/11`` §1). This relies on the task
+conventions in :mod:`envloom.materialize`.
 """
 
 import json
@@ -21,6 +22,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from envloom.families.base import GateContext
+from envloom.materialize.overlay import OVERLAY_DIR, OVERLAY_MANIFEST, emulate_base_tree
+from envloom.materialize.verifier_kit import apply_overlay
 from envloom.sandbox.base import EnvironmentSpec, ExecRequest
 from envloom.schemas.verifier import VerifierOutput
 
@@ -78,7 +81,11 @@ def run_task_verifier(
     """
     work = Path(tempfile.mkdtemp(prefix="gate-", dir=ctx.scratch_dir))
     try:
-        shutil.copytree(task_dir / "environment" / "app", work / "app")
+        repo_id = str(read_task_metadata(task_dir)["repo_id"])
+        emulate_base_tree(ctx, repo_id, work / "base")
+        shutil.copytree(work / "base", work / "app")
+        env = task_dir / "environment"
+        apply_overlay(env / OVERLAY_MANIFEST, env / OVERLAY_DIR, work / "app")
         shutil.copytree(task_dir / "tests", work / "tests")
         if oracle:
             shutil.copytree(task_dir / "solution", work / "solution")
@@ -103,6 +110,7 @@ def run_task_verifier(
                     "ENVLOOM_APP_DIR": "app",
                     "ENVLOOM_TESTS_DIR": "tests",
                     "ENVLOOM_LOG_DIR": "logs/verifier",
+                    "ENVLOOM_BASE_DIR": "base",
                 },
                 timeout_s=3600.0,
             )

@@ -30,8 +30,10 @@ from envloom.families.base import MaterializeContext, MaterializeResult, Variant
 from envloom.families.bugfix.assets import RepoInputs, load_repo_inputs
 from envloom.families.bugfix.config import BUGFIX_VERSION, BugfixConfig, BugfixKnobs
 from envloom.materialize.layout import nodeid_file, ship_visible_tests
-from envloom.materialize.taskfiles import copy_kit, copy_tree, toml_value, write_file
+from envloom.materialize.overlay import write_overlay
+from envloom.materialize.taskfiles import copy_kit, toml_value, write_file
 from envloom.materialize.testrun import TestRun, copy_repo, run_test_batch
+from envloom.materialize.verifier_kit import BASE_COPY_DIR
 from envloom.mutation import unified_diff
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantSpec
@@ -232,16 +234,15 @@ def _instruction(
     return "\n".join(lines) + "\n"
 
 
-def _base_lines(inp: RepoInputs, cfg: BugfixConfig) -> list[str]:
-    env = cfg.environment
-    if env.base_image:
-        lines = [f"FROM {env.base_image}"]
-    else:
-        ref = inp.image.tag + (f"@{inp.image.digest}" if inp.image.digest else "")
-        lines = [f"FROM {ref}"]
-    if env.pip_install:
-        lines.append("RUN pip install --no-cache-dir " + " ".join(env.pip_install))
-    return lines
+def _base_ref(inp: RepoInputs, cfg: BugfixConfig) -> str:
+    if cfg.environment.base_image:
+        return cfg.environment.base_image
+    return inp.image.tag + (f"@{inp.image.digest}" if inp.image.digest else "")
+
+
+def _extra_lines(cfg: BugfixConfig) -> list[str]:
+    pkgs = cfg.environment.pip_install
+    return ["RUN pip install --no-cache-dir " + " ".join(pkgs)] if pkgs else []
 
 
 def _task_toml(
@@ -365,35 +366,37 @@ def _write_task(
     shipped = _overlay(inp, units)
     decoy_only = _overlay(inp, decoys)
 
-    # Buggy repo with all tests (verifier side) and with visible tests only (agent side).
-    buggy = copy_repo(inp.repo_dir, Path(tempfile.mkdtemp(prefix="buggy-", dir=scratch)) / "repo")
-    for file, text in shipped.items():
-        write_file(buggy / file, text)
-    agent_tree = Path(tempfile.mkdtemp(prefix="agent-", dir=scratch)) / "app"
-    shutil.copytree(buggy, agent_tree)
-    shipped_tests = ship_visible_tests(agent_tree, inp.tests_all, inp.tests_hidden)
+    # The repo base image holds the clean fork with visible tests only; emulate it to learn
+    # which visible tests the agent can run.
+    base = copy_repo(inp.repo_dir, Path(tempfile.mkdtemp(prefix="base-", dir=scratch)) / "app")
+    shipped_tests = ship_visible_tests(base, inp.tests_all, inp.tests_hidden)
     test_files = sorted({nodeid_file(t) for t in shipped_tests})
     test_dirs = sorted({Path(f).parts[0] for f in test_files if len(Path(f).parts) > 1})
+    base_ref = _base_ref(inp, cfg)
 
+    # Agent environment: thin overlay of whole replacement files on the base image.
     env = out_dir / "environment"
-    copy_tree(agent_tree, env / "app")
-    write_file(
-        env / "Dockerfile",
-        "\n".join([*_base_lines(inp, cfg), "RUN rm -rf /app", "WORKDIR /app", "COPY app/ /app/"])
-        + "\n",
+    write_overlay(
+        env,
+        {f: shipped[f].encode("utf-8") for f in sorted(shipped)},
+        base_image=base_ref,
+        repo_asset_version=spec.repo_asset_version,
+        extra_dockerfile_lines=_extra_lines(cfg),
     )
 
+    # Verifier: base image + pristine copies of every test file (hidden tests included).
     tests = out_dir / "tests"
-    verifier_repo = Path(tempfile.mkdtemp(prefix="verifier-", dir=scratch)) / "repo"
-    shutil.copytree(buggy, verifier_repo)
-    shutil.rmtree(verifier_repo / inp.package_dir)
-    copy_tree(verifier_repo, tests / "repo")
+    for file in sorted({nodeid_file(t) for t in inp.tests_all}):
+        src = inp.repo_dir / file
+        if src.is_file():
+            write_file(tests / "pristine" / file, src.read_text(encoding="utf-8"))
     write_file(
         tests / "Dockerfile",
         "\n".join(
             [
-                *_base_lines(inp, cfg),
-                "WORKDIR /app",
+                f"FROM {base_ref}",
+                *_extra_lines(cfg),
+                f"RUN rm -rf {BASE_COPY_DIR} && cp -a /app {BASE_COPY_DIR}",
                 "COPY . /tests/",
                 "RUN rm -f /tests/Dockerfile",
             ]
@@ -419,9 +422,9 @@ def _write_task(
             }
         )
     hashes = {
-        f: hashlib.sha256((env / "app" / f).read_bytes()).hexdigest()
+        f: hashlib.sha256((base / f).read_bytes()).hexdigest()
         for f in test_files
-        if (env / "app" / f).is_file()
+        if (base / f).is_file()
     }
     config = {
         "schema_version": 1,
