@@ -39,6 +39,15 @@ All notable user-visible changes are documented here. The format follows
   shared by mutation-based families; `Family.eligible()`; `RepoProfile.visibility`; family contexts now
   expose storage-backed repo artifacts and the sandbox. `UnsafeLocalSandbox` for Docker-free tests
   only; the `minilib` fixture repository.
+- Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
+  onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
+  workspace summary, and task gate pass rates; written to workspace storage or local files.
+  CLI: `envloom report onboarding|assets|workspace|tasks` (JSON/JSONL inputs for now).
+- Cost dry-run v0: a packaged, dated price table (spike S3 prices, marked "verify") and token
+  assumptions, both overridable by file; estimates for rollouts (calibration or batch generation) and
+  build-time LLM roles with low/high ranges and checks against `llm.budget_usd` and a user budget;
+  `PricingRunnerCostEstimator` for `Runner.estimate_cost_usd`. CLI: `envloom cost estimate` (exits 1
+  when over budget).
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).
