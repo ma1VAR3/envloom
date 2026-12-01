@@ -19,6 +19,40 @@ def test_defaults_match_spec() -> None:
     assert cfg.llm.cache.mode == "record"
     assert cfg.llm.defaults.provider == "openrouter"
     assert cfg.llm.providers["openrouter"].api_key_env == "OPENROUTER_API_KEY"
+    assert cfg.goal == "general"
+    assert cfg.harbor.version == "0.27.0"
+    assert cfg.teacher.families_mix is None
+    assert cfg.teacher.holdout.min_repos_for_repo_holdout == 5
+    assert cfg.resources.local_cache_max_gb == 50
+    assert {"bugfix", "testwrite", "reconstruct"} <= set(cfg.families)
+
+
+def test_backend_defaults_match_spec() -> None:
+    backends = EnvloomConfig().backends
+    assert backends.storage.kind == "local"
+    assert backends.catalog.url == "sqlite:///{workspace}/catalog.sqlite"
+    assert backends.sandbox.kind == "harbor"
+    assert backends.sandbox.options == {"env": "docker"}
+    assert backends.executor.options == {"max_workers": 8}
+    assert [s.kind for s in backends.sinks] == ["callback"]
+
+
+def test_spec_example_keys_are_accepted(tmp_path: Path) -> None:
+    path = tmp_path / "envloom.yaml"
+    path.write_text(
+        "goal: codebase_specialization\n"
+        "workspace: {path: 's3://bucket/prefix'}\n"
+        "backends:\n"
+        "  storage: {kind: s3, options: {endpoint_url: 'https://example.invalid', region: auto}}\n"
+        "  catalog: {url: 'postgresql://user@host/db'}\n"
+        "  sinks: [{kind: callback}, {kind: otel}]\n"
+        "teacher: {families_mix: {bugfix: 0.5, testwrite: 0.5}}\n"
+    )
+    cfg = load_config([path])
+    assert cfg.goal == "codebase_specialization"
+    assert cfg.backends.storage.options["region"] == "auto"
+    assert cfg.backends.catalog.url.startswith("postgresql://")
+    assert cfg.teacher.families_mix == {"bugfix": 0.5, "testwrite": 0.5}
 
 
 def test_deep_merge_merges_mappings_and_replaces_others() -> None:
@@ -50,6 +84,8 @@ def test_empty_file_is_empty_mapping(tmp_path: Path) -> None:
     [
         ("teacher:\n  gruop_size: 8\n", "gruop_size"),
         ("teacher:\n  band: [0.9, 0.1]\n", "low <= high"),
+        ("goal: world_domination\n", "goal"),
+        ("teacher:\n  families_mix: {bugfix: 0}\n", "positive total"),
         ("- just\n- a list\n", "mapping"),
         ("seed: [unclosed\n", "cannot read"),
     ],
