@@ -1,0 +1,193 @@
+{
+  "$defs": {
+    "GateResult": {
+      "additionalProperties": false,
+      "description": "Outcome of one validation gate on one task.",
+      "properties": {
+        "details_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Details Ref"
+        },
+        "duration_s": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "passed"
+      ],
+      "title": "GateResult",
+      "type": "object"
+    },
+    "TaskResources": {
+      "additionalProperties": false,
+      "description": "Resource limits written into the Harbor task.",
+      "properties": {
+        "cpus": {
+          "default": 2,
+          "minimum": 1,
+          "title": "Cpus",
+          "type": "integer"
+        },
+        "memory_mb": {
+          "default": 4096,
+          "minimum": 256,
+          "title": "Memory Mb",
+          "type": "integer"
+        },
+        "timeout_agent_s": {
+          "default": 10800,
+          "minimum": 1,
+          "title": "Timeout Agent S",
+          "type": "integer"
+        },
+        "timeout_verifier_s": {
+          "default": 1200,
+          "minimum": 1,
+          "title": "Timeout Verifier S",
+          "type": "integer"
+        }
+      },
+      "title": "TaskResources",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Catalog record of a materialized, content-addressed Harbor task directory.",
+  "properties": {
+    "builder_version": {
+      "title": "Builder Version",
+      "type": "string"
+    },
+    "gates": {
+      "items": {
+        "$ref": "#/$defs/GateResult"
+      },
+      "title": "Gates",
+      "type": "array"
+    },
+    "instruction_sha256": {
+      "title": "Instruction Sha256",
+      "type": "string"
+    },
+    "knobs": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "boolean"
+          }
+        ]
+      },
+      "title": "Knobs",
+      "type": "object"
+    },
+    "materialized_at": {
+      "format": "date-time",
+      "title": "Materialized At",
+      "type": "string"
+    },
+    "path": {
+      "title": "Path",
+      "type": "string"
+    },
+    "resources": {
+      "$ref": "#/$defs/TaskResources"
+    },
+    "reward_modes": {
+      "items": {
+        "anyOf": [
+          {
+            "enum": [
+              "binary",
+              "fraction",
+              "vector"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "title": "Reward Modes",
+      "type": "array"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "status": {
+      "default": "valid",
+      "enum": [
+        "valid",
+        "invalid",
+        "retired"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "task_id": {
+      "pattern": "^t-[0-9a-f]{16}$",
+      "title": "Task Id",
+      "type": "string"
+    },
+    "units": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Units",
+      "type": "array"
+    },
+    "variant_id": {
+      "pattern": "^vs-[0-9a-f]{16}$",
+      "title": "Variant Id",
+      "type": "string"
+    },
+    "verifier_sha256": {
+      "title": "Verifier Sha256",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task_id",
+    "variant_id",
+    "path",
+    "materialized_at",
+    "builder_version",
+    "units",
+    "instruction_sha256",
+    "verifier_sha256"
+  ],
+  "title": "Task",
+  "type": "object"
+}

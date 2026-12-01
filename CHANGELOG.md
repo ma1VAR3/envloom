@@ -6,6 +6,16 @@ All notable user-visible changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Phase 0 interface stubs: pydantic schemas for every persisted object (repo profile, unit, variant
+  spec, task, target profile, rollout result, `units.json` verifier output, event log, packet
+  manifest/lockfile, export spec), configuration models with YAML layering, the `Family` protocol
+  with contexts and built-in composition rules, family registry with `envloom.families` entry
+  points, and Protocols for the difficulty model, teacher, session/`TaskSource`, LLM client and
+  runner. `Workspace` methods are explicit stubs naming their phase.
+- Canonical JSON, content-addressed ID constructors, and derived-seed RNGs.
+- `envloom schemas export` and generated JSON Schemas in `schemas/`.
+
 ## [0.0.1] - 2026-11-30
 
 Placeholder release to reserve the package name. No functional features yet.

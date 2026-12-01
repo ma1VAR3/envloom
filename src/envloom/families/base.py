@@ -1,0 +1,264 @@
+"""The task family plugin contract (``docs/04-family-interface.md``, D-06).
+
+A task is a set of units from a repo's asset pool plus knob values, materialized into a Harbor task
+whose verifier reports an outcome per unit. The core (difficulty model, teacher, sessions, export)
+only uses the types defined here and never imports a concrete family.
+"""
+
+import logging
+import math
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Literal, Protocol, Self, runtime_checkable
+
+import numpy as np
+from pydantic import BaseModel, Field, model_validator
+
+from envloom.llm.base import LLMClient
+from envloom.runner.base import Runner
+from envloom.schemas._base import Knobs, Probability, Record, RewardMode
+from envloom.schemas.repo import RepoProfile
+from envloom.schemas.task import GateResult
+from envloom.schemas.unit import Unit
+from envloom.schemas.variant import VariantSpec
+from envloom.schemas.verifier import VerifierOutput
+
+__all__ = [
+    "AssetPoolSummary",
+    "BuildContext",
+    "CompositionRule",
+    "Family",
+    "GateContext",
+    "KnobDirection",
+    "MaterializeContext",
+    "MaterializeResult",
+    "Neighbor",
+    "RewardDistribution",
+    "VariantConstraints",
+]
+
+#: Whether increasing a knob makes tasks harder (``docs/04`` §5).
+KnobDirection = Literal["harder_up", "harder_down", "unknown"]
+
+
+class RewardDistribution(Record):
+    """A discrete reward distribution predicted for a variant."""
+
+    values: tuple[float, ...]
+    probs: tuple[Probability, ...]
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if len(self.values) != len(self.probs) or not self.values:
+            raise ValueError("values and probs must be non-empty and the same length")
+        if not math.isclose(sum(self.probs), 1.0, abs_tol=1e-6):
+            raise ValueError("probs must sum to 1")
+        return self
+
+    @property
+    def mean(self) -> float:
+        """Expected reward."""
+        return sum(v * p for v, p in zip(self.values, self.probs, strict=True))
+
+    @classmethod
+    def bernoulli(cls, p: float) -> Self:
+        """A binary reward that is 1 with probability ``p``."""
+        return cls(values=(0.0, 1.0), probs=(1.0 - p, p))
+
+
+class VariantConstraints(Record):
+    """Constraints every variant of a family must satisfy (``docs/04`` §6).
+
+    Exclusivity is expressed per unit (``Unit.exclusivity_keys``): no two units in a variant may
+    share a key.
+    """
+
+    min_units: int = Field(default=1, ge=0)
+    max_units: int = Field(default=60, ge=1)
+    max_hidden_fraction: Probability = 1.0
+    require_visible: int = Field(default=0, ge=0)
+
+
+class AssetPoolSummary(Record):
+    """Summary returned by :meth:`Family.build_assets`."""
+
+    repo_id: str
+    family: str
+    family_version: str
+    units_validated: int = Field(ge=0)
+    units_rejected: int = Field(ge=0)
+    rejection_reasons: dict[str, int] = Field(default_factory=dict)
+    report_path: str | None = None
+
+
+class MaterializeResult(Record):
+    """Outcome of materializing one variant spec.
+
+    ``spec`` may differ from the requested spec if the family dropped units (e.g. masked bugs) and
+    re-derived the variant ID (``docs/05`` §2).
+    """
+
+    spec: VariantSpec
+    task_dir: Path
+    reward_modes: list[RewardMode]
+    notes: list[str] = Field(default_factory=list)
+
+
+class Neighbor(Record):
+    """An adjacent variant in the variant graph, labelled by the move that reaches it."""
+
+    move: str
+    spec: VariantSpec
+
+
+class _ContextBase(Protocol):
+    @property
+    def workspace_root(self) -> Path:
+        """Root directory of the workspace."""
+        ...
+
+    @property
+    def logger(self) -> logging.Logger:
+        """Logger to use for progress and diagnostics."""
+        ...
+
+    def rng(self, *scope: str) -> np.random.Generator:
+        """Derived-seed generator for this scope (``envloom.seeding``)."""
+        ...
+
+
+@runtime_checkable
+class BuildContext(_ContextBase, Protocol):
+    """Services available while building asset pools."""
+
+    @property
+    def llm(self) -> LLMClient | None:
+        """LLM client, or ``None`` when all LLM roles are disabled for this family."""
+        ...
+
+    @property
+    def runner(self) -> Runner:
+        """Runner for executing tests in containers."""
+        ...
+
+
+@runtime_checkable
+class MaterializeContext(_ContextBase, Protocol):
+    """Services available while materializing a variant (CPU only, deterministic, no LLM; D-23)."""
+
+    @property
+    def runner(self) -> Runner:
+        """Runner for gate checks."""
+        ...
+
+    def units(self, unit_ids: Sequence[str]) -> list[Unit]:
+        """Load validated units by ID."""
+        ...
+
+
+@runtime_checkable
+class GateContext(_ContextBase, Protocol):
+    """Services available to validation gates."""
+
+    @property
+    def runner(self) -> Runner:
+        """Runner for executing verifier checks."""
+        ...
+
+
+@runtime_checkable
+class CompositionRule(Protocol):
+    """Maps per-unit success probabilities to a task reward distribution (``docs/04`` §4)."""
+
+    name: str
+
+    def predict(
+        self, unit_success: Sequence[float], knobs: Mapping[str, object]
+    ) -> RewardDistribution:
+        """Predict the reward distribution before the difficulty model's learned corrections."""
+        ...
+
+
+@runtime_checkable
+class Gate(Protocol):
+    """A deterministic validation check run on a materialized task (``docs/11`` §1)."""
+
+    name: str
+
+    def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
+        """Run the gate and return its result; must not raise for an ordinary failure."""
+        ...
+
+
+@runtime_checkable
+class Family(Protocol):
+    """A task family plugin (``docs/04`` §2).
+
+    Implementations are registered with :func:`envloom.families.registry.register_family` or exposed
+    through the ``envloom.families`` entry-point group.
+    """
+
+    name: str
+    """Unique lowercase family name, e.g. ``"bugfix"``."""
+    version: str
+    """Bumped whenever materialization or verifier semantics change; part of variant IDs."""
+
+    # --- configuration ---
+    def config_model(self) -> type[BaseModel]:
+        """Pydantic model validating ``families.<name>`` in the configuration."""
+        ...
+
+    # --- assets (offline, model-independent) ---
+    def build_assets(self, repo: RepoProfile, ctx: BuildContext) -> AssetPoolSummary:
+        """Build validated units for ``repo``; idempotent and resumable."""
+        ...
+
+    # --- variant space ---
+    def knob_schema(self) -> type[BaseModel]:
+        """Pydantic model of this family's knobs with ranges and defaults."""
+        ...
+
+    def knob_directions(self) -> Mapping[str, KnobDirection]:
+        """Difficulty direction of each knob."""
+        ...
+
+    def constraints(self) -> VariantConstraints:
+        """Constraints on unit sets."""
+        ...
+
+    def composition(self, reward_mode: RewardMode) -> CompositionRule:
+        """Composition rule for a reward mode."""
+        ...
+
+    def unit_features(self, unit: Unit) -> Mapping[str, float | int | str | bool]:
+        """Features of a unit used by the difficulty prior (``docs/06`` §5)."""
+        ...
+
+    # --- materialization (on demand, deterministic) ---
+    def materialize(
+        self, spec: VariantSpec, out_dir: Path, ctx: MaterializeContext
+    ) -> MaterializeResult:
+        """Write a Harbor task directory for ``spec`` into ``out_dir``; deterministic."""
+        ...
+
+    def gates(self) -> Sequence[Gate]:
+        """Family-specific gates, run in addition to the common gates."""
+        ...
+
+    # --- outcomes ---
+    def reward_modes(self) -> Sequence[RewardMode]:
+        """Supported reward modes (first is the default)."""
+        ...
+
+    def parse_results(self, verifier_output_dir: Path) -> VerifierOutput:
+        """Read ``units.json`` written by this family's verifier."""
+        ...
+
+    # --- optional helpers ---
+    def neighbors(self, spec: VariantSpec) -> Sequence[Neighbor]:
+        """Adjacent variants for the variant graph (may return an empty sequence)."""
+        ...
+
+    def describe(self, spec: VariantSpec, knobs: Knobs | None = None) -> str:
+        """Human-readable description of a variant for reports."""
+        ...

@@ -1,0 +1,194 @@
+{
+  "$defs": {
+    "JsonValue": {},
+    "PriceTier": {
+      "additionalProperties": false,
+      "description": "Price per million tokens above a prompt-size threshold (e.g. long-context pricing).",
+      "properties": {
+        "above_prompt_tokens": {
+          "minimum": 0,
+          "title": "Above Prompt Tokens",
+          "type": "integer"
+        },
+        "input_per_mtok": {
+          "minimum": 0.0,
+          "title": "Input Per Mtok",
+          "type": "number"
+        },
+        "output_per_mtok": {
+          "minimum": 0.0,
+          "title": "Output Per Mtok",
+          "type": "number"
+        }
+      },
+      "required": [
+        "above_prompt_tokens",
+        "input_per_mtok",
+        "output_per_mtok"
+      ],
+      "title": "PriceTier",
+      "type": "object"
+    },
+    "Pricing": {
+      "additionalProperties": false,
+      "description": "Token pricing used by cost dry-runs. ``None`` means unknown (dry-runs warn).",
+      "properties": {
+        "cache_read_per_mtok": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Read Per Mtok"
+        },
+        "input_per_mtok": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Per Mtok"
+        },
+        "output_per_mtok": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Per Mtok"
+        },
+        "tiers": {
+          "items": {
+            "$ref": "#/$defs/PriceTier"
+          },
+          "title": "Tiers",
+          "type": "array"
+        }
+      },
+      "title": "Pricing",
+      "type": "object"
+    },
+    "ProfileLimits": {
+      "additionalProperties": false,
+      "description": "Per-rollout limits.",
+      "properties": {
+        "max_context_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Context Tokens"
+        },
+        "max_steps": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Steps"
+        },
+        "timeout_s": {
+          "default": 3600,
+          "minimum": 1,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "title": "ProfileLimits",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A model + harness + endpoint combination used for offline rollouts.\n\n``sampling`` is passed through to the provider only if set; some providers reject sampling\nparameters entirely (``docs/09`` \u00a74).",
+  "properties": {
+    "agent": {
+      "title": "Agent",
+      "type": "string"
+    },
+    "endpoint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Endpoint"
+    },
+    "limits": {
+      "$ref": "#/$defs/ProfileLimits"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "pricing": {
+      "$ref": "#/$defs/Pricing"
+    },
+    "profile_id": {
+      "title": "Profile Id",
+      "type": "string"
+    },
+    "provider": {
+      "title": "Provider",
+      "type": "string"
+    },
+    "sampling": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sampling"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "profile_id",
+    "agent",
+    "model",
+    "provider"
+  ],
+  "title": "TargetProfile",
+  "type": "object"
+}

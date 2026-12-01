@@ -1,0 +1,136 @@
+{
+  "$defs": {
+    "JsonValue": {},
+    "Regressions": {
+      "additionalProperties": false,
+      "description": "Failing tests not explained by any unsolved unit.",
+      "properties": {
+        "count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Count",
+          "type": "integer"
+        },
+        "tests": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tests",
+          "type": "array"
+        }
+      },
+      "title": "Regressions",
+      "type": "object"
+    },
+    "VerifierUnitResult": {
+      "additionalProperties": false,
+      "description": "Per-unit result written by a verifier.",
+      "properties": {
+        "evidence": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Evidence",
+          "type": "object"
+        },
+        "outcome": {
+          "enum": [
+            "solved",
+            "unsolved",
+            "error"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "unit_id": {
+          "title": "Unit Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "outcome"
+      ],
+      "title": "VerifierUnitResult",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Contents of ``/logs/verifier/units.json``.\n\n``signals`` carries non-scoring observations such as tamper indicators (``docs/11`` \u00a72).\nWhen ``infra_error`` is true the rollout is invalid and must be excluded from learning (D-18).",
+  "properties": {
+    "infra_error": {
+      "default": false,
+      "title": "Infra Error",
+      "type": "boolean"
+    },
+    "infra_error_kind": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Infra Error Kind"
+    },
+    "regressions": {
+      "$ref": "#/$defs/Regressions"
+    },
+    "reward": {
+      "title": "Reward",
+      "type": "number"
+    },
+    "reward_mode": {
+      "anyOf": [
+        {
+          "enum": [
+            "binary",
+            "fraction",
+            "vector"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Reward Mode"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "signals": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Signals",
+      "type": "object"
+    },
+    "timings": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Timings",
+      "type": "object"
+    },
+    "units": {
+      "items": {
+        "$ref": "#/$defs/VerifierUnitResult"
+      },
+      "title": "Units",
+      "type": "array"
+    }
+  },
+  "required": [
+    "reward_mode",
+    "reward",
+    "units"
+  ],
+  "title": "VerifierOutput",
+  "type": "object"
+}

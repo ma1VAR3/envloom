@@ -14,53 +14,30 @@ This single shape lets one difficulty model and one teacher serve every family:
 - a **composition rule** says how unit success relates to task success, so pass rates of unbuilt variants can be predicted;
 - knobs are the levers the teacher moves to make a task easier or harder without changing units.
 
-## 2. The contract [DECIDED shape; DEFAULT signatures]
+## 2. The contract [DECIDED shape; signatures in code]
 
-```python
-class Family(Protocol):
-    name: str  # "bugfix"
-    version: str  # bump when materialization/verifier semantics change (part of IDs)
+The normative signatures are the `typing.Protocol`s in
+[`src/envloom/families/base.py`](../src/envloom/families/base.py) (Phase 0 stubs). Summary:
 
-    # --- assets (offline, model-independent) ---
-    def build_assets(self, repo: RepoProfile, ctx: BuildContext) -> AssetPoolSummary:
-        ...
-        # produce validated Units into assets/<repo>/<family>/; idempotent; resumable; uses ctx.rng / ctx.llm
+| Member | Purpose |
+|---|---|
+| `name`, `version` | Unique lowercase name; `version` is bumped when materialization/verifier semantics change (it is part of variant IDs) |
+| `config_model() -> type[BaseModel]` | Validates `families.<name>` in the config. The core keeps family config as a raw mapping, so it never imports a family |
+| `build_assets(repo, ctx: BuildContext) -> AssetPoolSummary` | Offline, model-independent; idempotent and resumable; uses `ctx.rng(scope…)` / `ctx.llm` |
+| `knob_schema()`, `knob_directions()` | Pydantic model of knobs; whether each knob makes tasks harder when increased |
+| `constraints() -> VariantConstraints` | Min/max units, hidden fraction, required visible units (exclusivity is per unit via `Unit.exclusivity_keys`) |
+| `composition(reward_mode) -> CompositionRule` | See §4; built-ins in `envloom/families/composition.py` |
+| `unit_features(unit)` | Inputs to the difficulty prior |
+| `materialize(spec, out_dir, ctx: MaterializeContext) -> MaterializeResult` | On demand, CPU only, deterministic, no LLM (D-23); may drop masked units and return a re-derived spec |
+| `gates() -> Sequence[Gate]` | Family-specific gates added to the common ones ([11](11-quality-and-reports.md)) |
+| `reward_modes()`, `parse_results(dir) -> VerifierOutput` | Supported modes (first = default); reads `units.json` |
+| `neighbors(spec) -> Sequence[Neighbor]`, `describe(spec)` | Variant-graph edges; human-readable text for reports |
 
-    # --- variant space ---
-    def knob_schema(
-        self,
-    ) -> type[BaseModel]: ...  # pydantic model of knobs with ranges and defaults
-    def knob_directions(self) -> dict[str, Literal["harder_up", "harder_down", "unknown"]]: ...
-    def constraints(
-        self,
-    ) -> VariantConstraints: ...  # min/max units, exclusivity keys, required unit mix
-    def composition(self) -> CompositionRule: ...  # see §4
-    def unit_features(
-        self, unit: Unit
-    ) -> dict[str, float | str | bool]: ...  # difficulty-prior inputs
+Contexts provide: workspace root, derived RNG (`ctx.rng(scope)` per [09](09-reproducibility-and-caching.md)),
+LLM client with tier enforcement (`BuildContext.llm`, `None` when disabled), runner, logger.
 
-    # --- materialization (on demand, CPU only, deterministic) ---
-    def materialize(
-        self, spec: VariantSpec, out_dir: Path, ctx: MaterializeContext
-    ) -> MaterializeResult:
-        ...
-        # write a Harbor task dir; MUST be deterministic given (spec, ctx.seed_path)
-
-    def gates(self) -> list[Gate]: ...  # family-specific gates added to the common ones (11)
-
-    # --- outcomes ---
-    def reward_modes(self) -> list[str]: ...  # subset of ["binary","fraction","vector", custom]
-    def parse_results(self, verifier_output_dir: Path) -> UnitResults: ...  # reads units.json
-
-    # --- optional ---
-    def neighbors(
-        self, spec: VariantSpec
-    ) -> list[tuple[str, VariantSpec]]: ...  # (move label, spec) for the variant graph
-    def describe(self, spec: VariantSpec) -> str: ...  # human-readable for reports
-```
-
-Contexts provide: workspace paths, derived RNG (`ctx.rng(scope)` per [09](09-reproducibility-and-caching.md)),
-LLM client with tier enforcement (`ctx.llm`, may be disabled), runner for executing tests in containers, logger.
+**Registration** [DEFAULT]: `envloom.families.registry.register_family(instance)`, or third-party packages expose a
+zero-argument factory in the `envloom.families` entry-point group (`load_entry_point_families()`).
 
 ## 3. Verifier contract <a id="verifier-contract"></a> [DECIDED]
 
@@ -76,9 +53,12 @@ Every materialized task's verifier MUST write, in addition to Harbor's `/logs/ve
   "regressions": {"count": 2, "tests": ["…"]},
   "infra_error": false,
   "infra_error_kind": null,
+  "signals": {"tests_modified": false},
   "timings": {"total_s": 41.2}
 }
 ```
+- The schema is `envloom.schemas.VerifierOutput` (JSON Schema: `schemas/verifier_output.schema.json`). `signals`
+  carries non-scoring observations such as tamper indicators ([11 §2](11-quality-and-reports.md#anti-hacking)).
 - `reward.txt` contains the reward for the task's **configured default mode**; `units.json` contains enough to
   recompute any other mode offline.
 - `infra_error: true` when the verifier itself failed (timeout due to resource starvation, container error, crash

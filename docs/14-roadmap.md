@@ -23,6 +23,10 @@ Parallelizable work streams are noted so several agents can work at once.
      context limits, tool-calling quality in mini-swe-agent; Haiku 5.5 pricing confirmation (Q-04).
 6. Test plan and CI skeleton (lint, type check, unit tests, schema tests).
 
+**Status (2026-11-30):** deliverables 2, 3, 4 and 6 are implemented (`src/envloom/schemas`, `config`,
+`families/base.py`, Protocols in `difficulty`/`teacher`/`session`/`llm`/`runner`, `schemas/*.schema.json`, CI).
+Deliverable 5 (spikes S1–S3) is pending; deliverable 1 awaits owner review.
+
 **Exit criteria:** stubs import cleanly and type-check; schemas generated; spikes answer Q-02/Q-03/Q-04 with
 recommendations; open questions list updated.
 

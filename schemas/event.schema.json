@@ -1,0 +1,1195 @@
+{
+  "$defs": {
+    "CandidateRecord": {
+      "additionalProperties": false,
+      "description": "A scored candidate as recorded in a proposal (``docs/07`` \u00a73, \u00a78).",
+      "properties": {
+        "cost": {
+          "title": "Cost",
+          "type": "number"
+        },
+        "info_bonus": {
+          "title": "Info Bonus",
+          "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "reuse",
+            "new_variant",
+            "new_repo"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "learning_value": {
+          "title": "Learning Value",
+          "type": "number"
+        },
+        "novelty": {
+          "title": "Novelty",
+          "type": "number"
+        },
+        "p_mean": {
+          "title": "P Mean",
+          "type": "number"
+        },
+        "p_sample": {
+          "title": "P Sample",
+          "type": "number"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Id"
+        },
+        "variant_id": {
+          "title": "Variant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant_id",
+        "kind",
+        "p_sample",
+        "p_mean",
+        "learning_value",
+        "novelty",
+        "info_bonus",
+        "cost",
+        "score"
+      ],
+      "title": "CandidateRecord",
+      "type": "object"
+    },
+    "ExplorationAdjustedEvent": {
+      "additionalProperties": false,
+      "description": "The overfitting detector changed novelty weights.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ExplorationAdjustedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "exploration_adjusted",
+          "default": "exploration_adjusted",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "ExplorationAdjustedEvent",
+      "type": "object"
+    },
+    "ExplorationAdjustedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``exploration_adjusted``.",
+      "properties": {
+        "new_weights": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "New Weights",
+          "type": "object"
+        },
+        "old_weights": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Old Weights",
+          "type": "object"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "old_weights",
+        "new_weights",
+        "reason"
+      ],
+      "title": "ExplorationAdjustedPayload",
+      "type": "object"
+    },
+    "HoldoutProbeRequestedEvent": {
+      "additionalProperties": false,
+      "description": "The teacher requested eval-only probes on held-out repos (``docs/07`` \u00a75).",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/HoldoutProbeRequestedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "holdout_probe_requested",
+          "default": "holdout_probe_requested",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "HoldoutProbeRequestedEvent",
+      "type": "object"
+    },
+    "HoldoutProbeRequestedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``holdout_probe_requested``.",
+      "properties": {
+        "task_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Task Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_ids"
+      ],
+      "title": "HoldoutProbeRequestedPayload",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "MaterializeFailedEvent": {
+      "additionalProperties": false,
+      "description": "A variant spec could not be materialized or failed gates.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/MaterializeFailedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "materialize_failed",
+          "default": "materialize_failed",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "MaterializeFailedEvent",
+      "type": "object"
+    },
+    "MaterializeFailedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``materialize_failed``.",
+      "properties": {
+        "failed_gates": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Failed Gates",
+          "type": "array"
+        },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        },
+        "variant_id": {
+          "title": "Variant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant_id",
+        "failed_gates"
+      ],
+      "title": "MaterializeFailedPayload",
+      "type": "object"
+    },
+    "MaterializedEvent": {
+      "additionalProperties": false,
+      "description": "A variant spec was materialized and passed its gates.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/MaterializedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "materialized",
+          "default": "materialized",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "MaterializedEvent",
+      "type": "object"
+    },
+    "MaterializedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``materialized``.",
+      "properties": {
+        "duration_s": {
+          "minimum": 0.0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "gates_summary": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Gates Summary",
+          "type": "object"
+        },
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "variant_id": {
+          "title": "Variant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant_id",
+        "task_id",
+        "gates_summary",
+        "duration_s"
+      ],
+      "title": "MaterializedPayload",
+      "type": "object"
+    },
+    "ModelUpdatedEvent": {
+      "additionalProperties": false,
+      "description": "The difficulty model was updated.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ModelUpdatedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "model_updated",
+          "default": "model_updated",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "ModelUpdatedEvent",
+      "type": "object"
+    },
+    "ModelUpdatedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``model_updated``.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "online",
+            "refit"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Metrics",
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "ModelUpdatedPayload",
+      "type": "object"
+    },
+    "NoteEvent": {
+      "additionalProperties": false,
+      "description": "Free-text annotation (e.g. operator comments).",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/NotePayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "note",
+          "default": "note",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "NoteEvent",
+      "type": "object"
+    },
+    "NotePayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``note``.",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "NotePayload",
+      "type": "object"
+    },
+    "PolicyAdvancedEvent": {
+      "additionalProperties": false,
+      "description": "The trainer moved to a new checkpoint.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/PolicyAdvancedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "policy_advanced",
+          "default": "policy_advanced",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "PolicyAdvancedEvent",
+      "type": "object"
+    },
+    "PolicyAdvancedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``policy_advanced``.",
+      "properties": {
+        "metadata": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Metadata",
+          "type": "object"
+        },
+        "parent_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Version"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "train_steps_since_prev": {
+          "minimum": 0,
+          "title": "Train Steps Since Prev",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_version",
+        "train_steps_since_prev"
+      ],
+      "title": "PolicyAdvancedPayload",
+      "type": "object"
+    },
+    "ProposalEvent": {
+      "additionalProperties": false,
+      "description": "The teacher proposed a batch.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ProposalPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "proposal",
+          "default": "proposal",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "ProposalEvent",
+      "type": "object"
+    },
+    "ProposalPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``proposal``.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/CandidateRecord"
+          },
+          "title": "Candidates",
+          "type": "array"
+        },
+        "n": {
+          "minimum": 1,
+          "title": "N",
+          "type": "integer"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "rng_path": {
+          "title": "Rng Path",
+          "type": "string"
+        },
+        "selected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Selected",
+          "type": "array"
+        }
+      },
+      "required": [
+        "request_id",
+        "n",
+        "policy_version",
+        "candidates",
+        "selected",
+        "rng_path"
+      ],
+      "title": "ProposalPayload",
+      "type": "object"
+    },
+    "RolloutEvent": {
+      "additionalProperties": false,
+      "description": "A rollout result was reported.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/RolloutResult"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "rollout",
+          "default": "rollout",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "RolloutEvent",
+      "type": "object"
+    },
+    "RolloutResult": {
+      "additionalProperties": false,
+      "description": "What ``Session.report()`` receives for one rollout.\n\n``policy_version`` is the model state that *produced* the rollout, which may lag the session's\ncurrent version under asynchronous training (D-19).",
+      "properties": {
+        "group_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group Id"
+        },
+        "infra_error": {
+          "default": false,
+          "title": "Infra Error",
+          "type": "boolean"
+        },
+        "infra_error_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Infra Error Kind"
+        },
+        "is_eval_only": {
+          "default": false,
+          "title": "Is Eval Only",
+          "type": "boolean"
+        },
+        "policy_version": {
+          "minLength": 1,
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "regressions": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Regressions",
+          "type": "integer"
+        },
+        "reward": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reward"
+        },
+        "rollout_id": {
+          "minLength": 1,
+          "title": "Rollout Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "task_id": {
+          "pattern": "^t-[0-9a-f]{16}$",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        },
+        "trajectory_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Trajectory Ref"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/RolloutUnit"
+          },
+          "title": "Units",
+          "type": "array"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        },
+        "worker_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker Id"
+        }
+      },
+      "required": [
+        "task_id",
+        "policy_version",
+        "rollout_id"
+      ],
+      "title": "RolloutResult",
+      "type": "object"
+    },
+    "RolloutUnit": {
+      "additionalProperties": false,
+      "description": "Outcome of one unit in one rollout (copied from ``units.json``).",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "solved",
+            "unsolved",
+            "error"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "unit_id": {
+          "title": "Unit Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "outcome"
+      ],
+      "title": "RolloutUnit",
+      "type": "object"
+    },
+    "SessionStartedEvent": {
+      "additionalProperties": false,
+      "description": "A session was created or resumed.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/SessionStartedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "session_started",
+          "default": "session_started",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "SessionStartedEvent",
+      "type": "object"
+    },
+    "SessionStartedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``session_started``.",
+      "properties": {
+        "config_hash": {
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "seed": {
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "tool_version": {
+          "title": "Tool Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "config_hash",
+        "seed",
+        "tool_version"
+      ],
+      "title": "SessionStartedPayload",
+      "type": "object"
+    },
+    "SnapshotEvent": {
+      "additionalProperties": false,
+      "description": "A model + teacher state snapshot was written.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/SnapshotPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "snapshot",
+          "default": "snapshot",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "SnapshotEvent",
+      "type": "object"
+    },
+    "SnapshotPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``snapshot``.",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "path"
+      ],
+      "title": "SnapshotPayload",
+      "type": "object"
+    },
+    "Usage": {
+      "additionalProperties": false,
+      "description": "Optional resource usage of a rollout; used for cost reports and the cost model.",
+      "properties": {
+        "cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Usd"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Steps"
+        },
+        "wall_s": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wall S"
+        }
+      },
+      "title": "Usage",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "exploration_adjusted": "#/$defs/ExplorationAdjustedEvent",
+      "holdout_probe_requested": "#/$defs/HoldoutProbeRequestedEvent",
+      "materialize_failed": "#/$defs/MaterializeFailedEvent",
+      "materialized": "#/$defs/MaterializedEvent",
+      "model_updated": "#/$defs/ModelUpdatedEvent",
+      "note": "#/$defs/NoteEvent",
+      "policy_advanced": "#/$defs/PolicyAdvancedEvent",
+      "proposal": "#/$defs/ProposalEvent",
+      "rollout": "#/$defs/RolloutEvent",
+      "session_started": "#/$defs/SessionStartedEvent",
+      "snapshot": "#/$defs/SnapshotEvent"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/SessionStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/PolicyAdvancedEvent"
+    },
+    {
+      "$ref": "#/$defs/ProposalEvent"
+    },
+    {
+      "$ref": "#/$defs/MaterializedEvent"
+    },
+    {
+      "$ref": "#/$defs/MaterializeFailedEvent"
+    },
+    {
+      "$ref": "#/$defs/RolloutEvent"
+    },
+    {
+      "$ref": "#/$defs/ModelUpdatedEvent"
+    },
+    {
+      "$ref": "#/$defs/HoldoutProbeRequestedEvent"
+    },
+    {
+      "$ref": "#/$defs/ExplorationAdjustedEvent"
+    },
+    {
+      "$ref": "#/$defs/SnapshotEvent"
+    },
+    {
+      "$ref": "#/$defs/NoteEvent"
+    }
+  ]
+}
