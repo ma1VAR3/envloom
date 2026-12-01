@@ -24,7 +24,9 @@ backends:                                  # all pluggable (docs/17 §2); entry-
     kind: inprocess                        # inprocess | <plugin>
     options: {max_workers: 8}
   sinks:                                   # JSONL session log is always on in addition to these
-    - {kind: callback}                     # callback | otel | <plugin>
+    - {kind: callback}                     # callback | jsonl | otel | <plugin>
+    # - {kind: callback, options: {target: "pkg.module:fn", types: [job_progress]}}
+    # - {kind: jsonl, options: {path: /var/log/envloom/events.jsonl}}
 resources:
   max_parallel_containers: 8
   max_parallel_cpu_jobs: 8
@@ -54,8 +56,13 @@ onboarding:
 llm:                                        # see 10-llm-usage-tiers.md
   cache: {mode: record}
   budget_usd: 10
-  providers: {...}
-  defaults: {provider: openrouter, model: anthropic/claude-haiku-5.5}
+  providers:                                # api: openai | anthropic (inferred if omitted)
+    openrouter: {base_url: "https://openrouter.ai/api/v1", api_key_env: OPENROUTER_API_KEY,
+                 timeout_s: 120, max_retries: 2}
+    anthropic: {api_key_env: ANTHROPIC_API_KEY}
+  defaults: {provider: openrouter, model: anthropic/claude-haiku-5.5, max_tokens: 4096}
+  pricing: {}                               # {model_id: {input_per_mtok, output_per_mtok, cache_read_per_mtok}}
+                                            # used when the provider reports no cost (OpenRouter does)
 
 families:
   bugfix:
@@ -122,6 +129,14 @@ review: {sample_rate: 0.02}
 export: {max_tasks_per_unit: 3, cluster_jaccard: 0.8}
 logging: {level: INFO, wandb: {enabled: false}, mlflow: {enabled: false}}
 ```
+
+Notes [DEFAULT]: `workspace.path` is not written into the stored `envloom.yaml`; the location given to
+`Workspace.init/open` wins. When `backends.storage.kind` is the default `local` and the location is a URL
+(`s3://…`), the kind is taken from the URL scheme. LLM roles are enabled per family under
+`families.<name>.llm.<role>: {enabled: bool, tier: 1|2|3 (optional)}`; family-independent roles are the
+`onboarding.llm_*` toggles. A call is refused unless its role is enabled and, if a `tier` is given, called at that
+tier. `llm.budget_usd` caps the spend of one client (one command); the pre-call check reserves the worst case
+(prompt estimate + `max_tokens`), so `0` allows replay only.
 
 ## Presets <a id="presets"></a>
 
