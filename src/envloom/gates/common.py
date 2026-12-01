@@ -43,6 +43,8 @@ FORBIDDEN_NAMES = frozenset(
     }
 )
 FORBIDDEN_SUFFIXES = (".patch", ".diff", ".pyc", ".pyo", ".orig", ".rej")
+#: Build-time files of ``environment/`` that never reach the agent's ``/app``.
+BUILD_METADATA = frozenset({"Dockerfile", "overlay.json"})
 #: Strings that reveal provenance or unit identity.
 FORBIDDEN_PATTERNS = (
     re.compile(rb"\bu-[0-9a-f]{12}\b"),
@@ -187,8 +189,10 @@ class LeakScanGate:
                     original = clean_root / path.relative_to(app)
                     clean = original.read_bytes() if original.is_file() else b""
                 for pattern in FORBIDDEN_PATTERNS:
-                    if path.name == "Dockerfile" and pattern.pattern == rb"envloom":
-                        continue  # image tags are named envloom-<sha>; not agent-visible text
+                    if path.name in BUILD_METADATA and pattern.pattern == rb"envloom":
+                        # Image references (envloom-<sha> tags) live only in build metadata,
+                        # which is never copied into the agent's /app.
+                        continue
                     if len(pattern.findall(data)) > len(pattern.findall(clean)):
                         problems.append(f"{pattern.pattern!r} in {rel}")
             for file, block in _fix_blocks(task_dir):
