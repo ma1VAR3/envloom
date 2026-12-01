@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "description": "Which tests execute which lines (``coverage.py`` dynamic contexts, ``docs/03`` \u00a72).\n\n``files[file][line]`` lists indices into ``tests``. Line keys are strings (JSON objects).",
+  "properties": {
+    "files": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "type": "object"
+      },
+      "title": "Files",
+      "type": "object"
+    },
+    "repo_id": {
+      "title": "Repo Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "tests": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Tests",
+      "type": "array"
+    }
+  },
+  "required": [
+    "repo_id",
+    "tests",
+    "files"
+  ],
+  "title": "CoverageMap",
+  "type": "object"
+}

@@ -23,6 +23,7 @@ The normative signatures are the `typing.Protocol`s in
 |---|---|
 | `name`, `version` | Unique lowercase name; `version` is bumped when materialization/verifier semantics change (it is part of variant IDs) |
 | `config_model() -> type[BaseModel]` | Validates `families.<name>` in the config. The core keeps family config as a raw mapping, so it never imports a family |
+| `eligible(repo) -> (bool, reason)` | Whether the family can build units for this repo ([17 §4](17-extensibility-and-embedding.md#4-goals-and-family-mix)); ineligible families are skipped and the goal's weights renormalized |
 | `build_assets(repo, ctx: BuildContext) -> AssetPoolSummary` | Offline, model-independent; idempotent and resumable; uses `ctx.rng(scope…)` / `ctx.llm` |
 | `knob_schema()`, `knob_directions()` | Pydantic model of knobs; whether each knob makes tasks harder when increased |
 | `constraints() -> VariantConstraints` | Min/max units, hidden fraction, required visible units (exclusivity is per unit via `Unit.exclusivity_keys`) |
@@ -33,8 +34,15 @@ The normative signatures are the `typing.Protocol`s in
 | `reward_modes()`, `parse_results(dir) -> VerifierOutput` | Supported modes (first = default); reads `units.json` |
 | `neighbors(spec) -> Sequence[Neighbor]`, `describe(spec)` | Variant-graph edges; human-readable text for reports |
 
-Contexts provide: workspace root, derived RNG (`ctx.rng(scope)` per [09](09-reproducibility-and-caching.md)),
-LLM client with tier enforcement (`BuildContext.llm`, `None` when disabled), runner, logger.
+Contexts provide [DEFAULT, Phase 1 contracts]: derived RNG (`ctx.rng(scope)` per
+[09](09-reproducibility-and-caching.md)), logger, the raw `family_config`, a private `scratch_dir`, the
+`SandboxBackend` for running repository code, and read-only local copies of onboarding outputs
+(`repo(id)`, `repo_dir(id)`, `repo_image(id)`, `repo_asset(id, name)` with the artifact names in
+`envloom.schemas.assets`). Contexts never expose the workspace's own paths: everything comes through `Storage`
+([17 §2.1](17-extensibility-and-embedding.md#21-storage-semantics)). `BuildContext` adds `llm` (tier-enforced,
+`None` when disabled), `existing_units(repo_id)` and `save_units(units)`; `MaterializeContext` and `GateContext` add
+`units(ids)`; `GateContext.runner` is the Harbor runner when configured (oracle/nop gates can run the verifier
+through the sandbox instead).
 
 **Registration** [DEFAULT]: `envloom.families.registry.register_family(instance)`, or third-party packages expose a
 zero-argument factory in the `envloom.families` entry-point group (`load_entry_point_families()`).

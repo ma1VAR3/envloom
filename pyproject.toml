@@ -86,7 +86,7 @@ exclude = ["archive"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
-extend-exclude = ["archive", "src/envloom/_version.py"]
+extend-exclude = ["archive", "src/envloom/_version.py", "tests/fixtures"]
 
 [tool.ruff.lint]
 select = [
@@ -133,7 +133,7 @@ strict = true
 files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
 warn_unreachable = true
-exclude = ["^archive/"]
+exclude = ["^archive/", "^tests/fixtures/"]
 
 [[tool.mypy.overrides]]
 module = "envloom._version"
@@ -145,6 +145,7 @@ ignore_errors = true
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
+norecursedirs = ["tests/fixtures"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not docker and not network and not llm and not slow"]
 markers = [
     "slow: long-running tests (run with -m slow)",

@@ -162,6 +162,8 @@ class RepoProfile(VersionedRecord):
     functions: FunctionIndexInfo
     size: SizeInfo
     feasibility: Feasibility
+    visibility: Literal["public", "private"] = "public"
+    """Private repos default to no fork renaming and report-only license checks (docs/17 §3)."""
     status: RepoStatus = "onboarded"
     holdout: bool = False
     timings: dict[str, float] = Field(default_factory=dict)

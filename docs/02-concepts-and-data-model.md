@@ -60,7 +60,8 @@ ws/
     source/                       # pristine pinned source (read-only)
     fork/                         # renamed fork, clean ("gold") state
     env/                          # Dockerfile(s), lock files, image digest record
-    indices/                      # tests.json, coverage.sqlite, docs_index.jsonl, functions.jsonl
+    indices/                      # function_index.json, coverage_map.json, tests_{all,visible,hidden}.txt,
+                                  # docs_index.jsonl (envloom.schemas.assets; coverage.sqlite optional)
     reports/onboarding.md|json
   assets/<repo_id>/<family>/
     pool.json                     # pool metadata, generator version, stats
@@ -86,7 +87,7 @@ ws/
 > `/schemas`). The code is normative for exact types and validators; this section explains intent. If they
 > disagree, fix one of them in the same PR. Field additions made during Phase 0: `RepoProfile.name`,
 > `PolicyAdvanced.parent_version`, `ProposalPayload.policy_version`, `MaterializeFailed.reason`,
-> `VerifierOutput.signals`; `TestSplit` stores file references (`visible_file`, `hidden_file`) rather than inline lists.
+> `VerifierOutput.signals`, `RepoProfile.visibility` (Phase 1); `TestSplit` stores file references (`visible_file`, `hidden_file`) rather than inline lists.
 
 ### 4.1 RepoProfile
 ```
@@ -107,6 +108,7 @@ RepoProfile:
   functions: {index_file: str, count: int, public: int}
   size: {loc: int, files: int, modules: int}
   feasibility: {score: float, checks: [{name, passed, value, threshold, note}], recommendation: "accept"|"review"|"reject"}
+  visibility: "public"|"private"                    # docs/17 §3 (renaming and license defaults)
   status: "onboarded"|"accepted"|"rejected"|"failed"
   holdout: bool                                     # D-09: reserved for overfitting detection
   timings: {...}; tool_version: str

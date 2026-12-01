@@ -20,6 +20,11 @@ All notable user-visible changes are documented here. The format follows
   `resources.local_cache_dir`/`local_cache_max_gb`, `teacher.holdout.min_repos_for_repo_holdout`,
   default `testwrite` and `reconstruct` family entries, and `teacher.families_mix: null` (derive the
   mix from the goal). `harbor.version` defaults to the pinned 0.27.0.
+- Phase 1 contracts: `Storage`, `Catalog`, `SandboxBackend`, `JobExecutor`/`JobHandle`, `EventSink`/
+  `EventBus` protocols; onboarding artifact schemas (`FunctionIndex`, `CoverageMap`); the `Mutant` type
+  shared by mutation-based families; `Family.eligible()`; `RepoProfile.visibility`; family contexts now
+  expose storage-backed repo artifacts and the sandbox. `UnsafeLocalSandbox` for Docker-free tests
+  only; the `minilib` fixture repository.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).

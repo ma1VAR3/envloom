@@ -58,6 +58,11 @@ non-flaky tests covering the target functions. The teacher uses it to adapt the 
    so hidden tests never leak through other tasks. Recorded in the profile.
 10. **Feasibility scoring** (below) and **report**.
 
+**Artifacts for families** [DEFAULT]: steps 4–9 write `repos/<repo_id>/indices/` in `Storage`: `function_index.json`
+(`envloom.schemas.FunctionIndex`), `coverage_map.json` (`envloom.schemas.CoverageMap`), `tests_all.txt`,
+`tests_visible.txt`, `tests_hidden.txt` (sorted pytest node IDs, flaky excluded) and `docs_index.jsonl`. Keys are
+listed in `envloom.schemas.assets.ONBOARDING_ARTIFACTS`; families read them via `ctx.repo_asset(...)`.
+
 ## 3. Feasibility checks [DEFAULT thresholds; configurable]
 
 | Check | Threshold | Why |
