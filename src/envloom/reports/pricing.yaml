@@ -1,0 +1,51 @@
+# Default token prices for cost dry-runs (docs/11 §4, docs/13 §2).
+#
+# (verify) Prices change often. Every entry carries the date and the source it was taken from;
+# re-check before relying on an estimate for spending decisions. Override with a file of the same
+# shape (`envloom cost estimate --pricing FILE`) or with `pricing:` in a target profile.
+#
+# Keys are model IDs as used in config (OpenRouter slugs or provider model IDs). A key of the form
+# `<provider>:<model>` applies only to that provider and takes precedence over the bare model ID.
+schema_version: 1
+as_of: "2026-11-30"
+source: "docs/spikes/S3-models-and-pricing.md"
+models:
+  qwen/qwen3.8-27b:
+    input_per_mtok: 0.06
+    output_per_mtok: 1.96
+    as_of: "2026-11-30"
+    source: "OpenRouter GET /api/v1/models (spike S3 update)"
+  qwen/qwen3-14b:
+    input_per_mtok: 0.12
+    output_per_mtok: 0.24
+    as_of: "2026-11-30"
+    source: "OpenRouter GET /api/v1/models (spike S3 update)"
+  anthropic/claude-haiku-5.5:
+    input_per_mtok: 0.10
+    output_per_mtok: 0.50
+    tiers:
+      - {above_prompt_tokens: 100000, input_per_mtok: 0.50, output_per_mtok: 2.50}
+    as_of: "2026-11-30"
+    source: "OpenRouter GET /api/v1/models; long-prompt tier from the Anthropic model table 2026-11-03 (spike S3)"
+  anthropic/claude-sonnet-5.5:
+    input_per_mtok: 2.00
+    output_per_mtok: 10.00
+    as_of: "2026-11-03"
+    source: "Anthropic Claude API model table (spike S3)"
+  claude-haiku-5-5:
+    input_per_mtok: 0.10
+    output_per_mtok: 0.50
+    tiers:
+      - {above_prompt_tokens: 100000, input_per_mtok: 0.50, output_per_mtok: 2.50}
+    as_of: "2026-11-03"
+    source: "Anthropic Claude API model table (spike S3)"
+  claude-sonnet-5-5:
+    input_per_mtok: 2.00
+    output_per_mtok: 10.00
+    as_of: "2026-11-03"
+    source: "Anthropic Claude API model table (spike S3)"
+  "groq:qwen/qwen3.8-27b":
+    input_per_mtok: 0.80
+    output_per_mtok: 4.00
+    as_of: "2026-11-30"
+    source: "Groq model page and pricing guide (spike S3); listed as preview"
