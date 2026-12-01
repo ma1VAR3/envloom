@@ -36,6 +36,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "coverage>=7.6",
+    "libcst>=1.4",
     "numpy>=1.26",
     "pydantic>=2.7",
     "pyyaml>=6.0",
