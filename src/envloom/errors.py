@@ -36,3 +36,19 @@ class ReplayMissError(EnvloomError):
 
 class SchemaVersionError(EnvloomError):
     """A persisted object has a schema version this envloom version cannot read."""
+
+
+class NotFoundError(EnvloomError):
+    """A requested object (repo, unit, task, key) does not exist."""
+
+
+class StorageKeyError(NotFoundError):
+    """A storage key does not exist."""
+
+
+class JobFailedError(EnvloomError):
+    """A job failed or was cancelled."""
+
+
+class SandboxError(EnvloomError):
+    """A sandbox backend is misconfigured or unavailable."""

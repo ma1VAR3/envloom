@@ -96,6 +96,8 @@ envloom/
       reconstruct/         # v0.1: re-implement removed functions (docs/19)
       detect/              # test-only family (reuses bugfix units)
       imported/            # opaque Harbor tasks as single-unit family
+    mutation/              # mutant type + libcst mutation operators shared by bugfix and testwrite (a library,
+                           # not a family; the core does not import it)
     materialize/           # builders, workers, prefetch buffer
     gates/                 # validation gates and anti-hacking probes
     runner/                # Harbor wrapper, backends, offline calibration

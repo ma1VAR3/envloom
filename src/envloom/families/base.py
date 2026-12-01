@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import Literal, Protocol, Self, runtime_checkable
 
 import numpy as np
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, JsonValue, model_validator
 
 from envloom.llm.base import LLMClient
 from envloom.runner.base import Runner
+from envloom.sandbox.base import ImageRef, SandboxBackend
 from envloom.schemas._base import Knobs, Probability, Record, RewardMode
+from envloom.schemas.assets import ArtifactName
 from envloom.schemas.repo import RepoProfile
 from envloom.schemas.task import GateResult
 from envloom.schemas.unit import Unit
@@ -112,18 +114,50 @@ class Neighbor(Record):
 
 
 class _ContextBase(Protocol):
-    @property
-    def workspace_root(self) -> Path:
-        """Root directory of the workspace."""
-        ...
+    """Services shared by every context.
+
+    Contexts never expose host paths of the workspace itself: files come from
+    :class:`~envloom.storage.Storage` as local read-only copies (``docs/17`` §2.1).
+    """
 
     @property
     def logger(self) -> logging.Logger:
         """Logger to use for progress and diagnostics."""
         ...
 
+    @property
+    def family_config(self) -> Mapping[str, JsonValue]:
+        """Raw ``families.<name>`` settings; validate with ``Family.config_model()``."""
+        ...
+
+    @property
+    def scratch_dir(self) -> Path:
+        """A private, empty local directory for this call; deleted afterwards."""
+        ...
+
+    @property
+    def sandbox(self) -> SandboxBackend:
+        """Backend for running repository code in containers."""
+        ...
+
     def rng(self, *scope: str) -> np.random.Generator:
         """Derived-seed generator for this scope (``envloom.seeding``)."""
+        ...
+
+    def repo(self, repo_id: str) -> RepoProfile:
+        """The onboarding profile of a repository."""
+        ...
+
+    def repo_dir(self, repo_id: str) -> Path:
+        """Local read-only checkout of the onboarded (renamed) fork. Copy before modifying."""
+        ...
+
+    def repo_image(self, repo_id: str) -> ImageRef:
+        """The repository's built environment image."""
+        ...
+
+    def repo_asset(self, repo_id: str, name: ArtifactName) -> Path:
+        """Local read-only copy of an onboarding artifact (``envloom.schemas.assets``)."""
         ...
 
 
@@ -136,20 +170,18 @@ class BuildContext(_ContextBase, Protocol):
         """LLM client, or ``None`` when all LLM roles are disabled for this family."""
         ...
 
-    @property
-    def runner(self) -> Runner:
-        """Runner for executing tests in containers."""
+    def existing_units(self, repo_id: str) -> list[Unit]:
+        """Units of this family already stored for ``repo_id`` (idempotent, resumable builds)."""
+        ...
+
+    def save_units(self, units: Sequence[Unit]) -> None:
+        """Persist units (validated or rejected) to the catalog; may be called incrementally."""
         ...
 
 
 @runtime_checkable
 class MaterializeContext(_ContextBase, Protocol):
     """Services available while materializing a variant (CPU only, deterministic, no LLM; D-23)."""
-
-    @property
-    def runner(self) -> Runner:
-        """Runner for gate checks."""
-        ...
 
     def units(self, unit_ids: Sequence[str]) -> list[Unit]:
         """Load validated units by ID."""
@@ -161,8 +193,15 @@ class GateContext(_ContextBase, Protocol):
     """Services available to validation gates."""
 
     @property
-    def runner(self) -> Runner:
-        """Runner for executing verifier checks."""
+    def runner(self) -> Runner | None:
+        """Runner for agent rollouts (Harbor), if configured.
+
+        Gates that only run the verifier on the oracle or nop solution use :attr:`sandbox`.
+        """
+        ...
+
+    def units(self, unit_ids: Sequence[str]) -> list[Unit]:
+        """Load validated units by ID."""
         ...
 
 
@@ -209,6 +248,10 @@ class Family(Protocol):
         ...
 
     # --- assets (offline, model-independent) ---
+    def eligible(self, repo: RepoProfile) -> tuple[bool, str]:
+        """Whether this family can build units for ``repo`` and why not (``docs/17`` §4)."""
+        ...
+
     def build_assets(self, repo: RepoProfile, ctx: BuildContext) -> AssetPoolSummary:
         """Build validated units for ``repo``; idempotent and resumable."""
         ...

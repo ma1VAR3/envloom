@@ -20,8 +20,9 @@ planted bugs). **Task families** compose units plus **knobs** into variants. A u
 (IRT, one ability per checkpoint) learns from the trainer's rollouts. A **teacher** (Bayesian bandit) proposes
 tasks. Trainers integrate through `TaskSource` + `report()`.
 
-**Current phase:** Phase 0, specification and interface stubs ([roadmap](docs/14-roadmap.md)). `src/` holds
-the data models, config, ID/seed utilities and Protocol stubs; no pipeline logic yet.
+**Current phase:** Phase 1, foundations, onboarding, families ([roadmap](docs/14-roadmap.md)). `src/` holds the
+data models, config, ID/seed utilities and the Protocols every Phase 1 stream codes against (`storage`, `catalog`,
+`sandbox`, `jobs`, `events`, `mutation`, family contexts). Shared test fixture: `tests/fixtures/repos/minilib`.
 
 ## 2. Repository map
 

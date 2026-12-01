@@ -1,0 +1,112 @@
+{
+  "$defs": {
+    "FunctionRecord": {
+      "additionalProperties": false,
+      "description": "One function or method of the (renamed) fork.",
+      "properties": {
+        "call_sites": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Call Sites",
+          "type": "integer"
+        },
+        "complexity": {
+          "minimum": 1,
+          "title": "Complexity",
+          "type": "integer"
+        },
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "has_docstring": {
+          "title": "Has Docstring",
+          "type": "boolean"
+        },
+        "internal_apis": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Internal Apis",
+          "type": "integer"
+        },
+        "is_dunder": {
+          "default": false,
+          "title": "Is Dunder",
+          "type": "boolean"
+        },
+        "is_method": {
+          "default": false,
+          "title": "Is Method",
+          "type": "boolean"
+        },
+        "is_property": {
+          "default": false,
+          "title": "Is Property",
+          "type": "boolean"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "public": {
+          "title": "Public",
+          "type": "boolean"
+        },
+        "qualname": {
+          "title": "Qualname",
+          "type": "string"
+        },
+        "statements": {
+          "minimum": 0,
+          "title": "Statements",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "qualname",
+        "line_start",
+        "line_end",
+        "statements",
+        "complexity",
+        "public",
+        "has_docstring"
+      ],
+      "title": "FunctionRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "All functions of a repository, sorted by ``(file, line_start)``.",
+  "properties": {
+    "functions": {
+      "items": {
+        "$ref": "#/$defs/FunctionRecord"
+      },
+      "title": "Functions",
+      "type": "array"
+    },
+    "repo_id": {
+      "title": "Repo Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "repo_id",
+    "functions"
+  ],
+  "title": "FunctionIndex",
+  "type": "object"
+}

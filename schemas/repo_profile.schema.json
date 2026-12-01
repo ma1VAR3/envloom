@@ -541,6 +541,15 @@
     "tool_version": {
       "title": "Tool Version",
       "type": "string"
+    },
+    "visibility": {
+      "default": "public",
+      "enum": [
+        "public",
+        "private"
+      ],
+      "title": "Visibility",
+      "type": "string"
     }
   },
   "required": [
