@@ -4,7 +4,7 @@ from typing import Self
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from envloom.schemas._base import Record, VersionedRecord
+from envloom.schemas._base import InfraErrorKind, Record, VersionedRecord
 from envloom.schemas.verifier import UnitOutcome
 
 __all__ = ["RolloutResult", "RolloutUnit", "Usage"]
@@ -42,7 +42,7 @@ class RolloutResult(VersionedRecord):
     units: list[RolloutUnit] = Field(default_factory=list)
     regressions: int = Field(default=0, ge=0)
     infra_error: bool = False
-    infra_error_kind: str | None = None
+    infra_error_kind: InfraErrorKind | None = None
     usage: Usage = Field(default_factory=Usage)
     is_eval_only: bool = False
     trajectory_ref: str | None = None

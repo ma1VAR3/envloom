@@ -77,7 +77,7 @@ def test_observations_exclude_infra_errors() -> None:
         {
             **make_rollout("bad").model_dump(),
             "infra_error": True,
-            "infra_error_kind": "timeout",
+            "infra_error_kind": "agent_timeout",
         }
     )
     cat.add_rollouts([make_rollout("ok"), broken, make_rollout("ok2", pv="step-1")])
