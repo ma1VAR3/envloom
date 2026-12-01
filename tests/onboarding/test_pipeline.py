@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from envloom.config.models import EnvloomConfig
-from envloom.errors import ConfigError, SandboxError
+from envloom.errors import ConfigError, SandboxError, SandboxInfraError
 from envloom.llm.base import LLMRequest, LLMResponse
 from envloom.onboarding import (
     OnboardingError,
@@ -186,6 +186,20 @@ class _NoBuildSandbox(UnsafeLocalSandbox):
             cmd[cmd.index("--install") + 1] = "pythonpath"
             request = request.model_copy(update={"command": cmd})
         return super().exec(request)
+
+
+class _DaemonDownSandbox(UnsafeLocalSandbox):
+    name = "down"
+
+    def build(self, spec: EnvironmentSpec) -> ImageRef:
+        raise SandboxInfraError("provider_error", "error during connect")
+
+
+def test_infrastructure_failure_aborts_instead_of_rejecting(minilib_src: Path) -> None:
+    catalog = MemoryCatalog()
+    with pytest.raises(OnboardingError, match="re-run"):
+        _onboard(minilib_src, MemoryStorage(), catalog, sandbox=_DaemonDownSandbox())
+    assert catalog.repos == {}
 
 
 def test_environment_failure_rejects(minilib_src: Path) -> None:

@@ -25,7 +25,13 @@ from typing import Any, Literal, TypeVar
 from envloom import __version__
 from envloom.catalog.base import Catalog
 from envloom.config.models import EnvloomConfig
-from envloom.errors import ConfigError, EnvloomError, NotFoundError, SandboxError
+from envloom.errors import (
+    ConfigError,
+    EnvloomError,
+    NotFoundError,
+    SandboxError,
+    SandboxInfraError,
+)
 from envloom.ids import canonical_json, make_repo_id, sha256_hex
 from envloom.llm.base import LLMClient
 from envloom.onboarding import envbuild
@@ -333,6 +339,7 @@ class _Pipeline:
         try:
             image = self.sandbox.build(spec)
         except SandboxError as exc:
+            _raise_if_infra(exc)
             self.log.warning("environment candidate %s failed", cand.label)
             return _Env(None, cand, dockerfile, str(exc)[-3000:])
         return _Env(image, cand, dockerfile, "")
@@ -777,6 +784,7 @@ class _Pipeline:
         try:
             image = self.sandbox.build(spec)
         except SandboxError as exc:
+            _raise_if_infra(exc)
             self.log.warning("%s: repo base image build failed", repo_id)
             return _RepoImage(None, dockerfile, str(exc)[-3000:], pruned)
         if self.sandbox.name == "unsafe_local":  # host interpreter: nothing to inspect
@@ -819,6 +827,18 @@ class _Pipeline:
         if prior is not None and prior.source.archive_sha256 == archive_sha256:
             return prior.source.retrieved_at
         return datetime.now(UTC).replace(microsecond=0)
+
+
+#: Infra kinds that say nothing about the repository: onboarding stops (retryable) instead of
+#: recording a feasibility verdict.
+_ABORT_KINDS = frozenset({"provider_error", "sandbox_lost", "network"})
+
+
+def _raise_if_infra(exc: SandboxError) -> None:
+    if isinstance(exc, SandboxInfraError) and exc.kind in _ABORT_KINDS:
+        raise OnboardingError(
+            f"sandbox infrastructure failure ({exc.kind}); re-run to resume: {exc}"
+        ) from exc
 
 
 def _json(obj: object) -> bytes:

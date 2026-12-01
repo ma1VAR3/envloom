@@ -192,12 +192,15 @@ class HarborSandbox:
             logger.info("building image %s", tag)
             result = self._cli(args, timeout=self.build_timeout_s)
         if result.timed_out:
+            # A build that hangs for the whole timeout is a stuck daemon, not a bad Dockerfile.
             raise SandboxInfraError(
-                "image_build", f"docker build of {tag} timed out after {self.build_timeout_s:.0f}s"
+                "provider_error",
+                f"docker build of {tag} timed out after {self.build_timeout_s:.0f}s",
             )
         if result.returncode != 0:
             tail = "\n".join((result.stdout + result.stderr).splitlines()[-40:])
-            raise SandboxInfraError("image_build", f"docker build of {tag} failed:\n{tail}")
+            kind: InfraErrorKind = "provider_error" if _daemon_down(tail) else "image_build"
+            raise SandboxInfraError(kind, f"docker build of {tag} failed:\n{tail}")
         digest = self._image_id(tag)
         return ImageRef(tag=tag, digest=digest)
 
@@ -279,7 +282,8 @@ class HarborSandbox:
         if result.returncode != 0:
             self._cli(["rm", "--force", container], timeout=120)
             raise SandboxInfraError(
-                "sandbox_start", f"docker run failed: {result.stderr.strip()[-1000:]}"
+                "provider_error" if _daemon_down(result.stderr) else "sandbox_start",
+                f"docker run failed: {result.stderr.strip()[-1000:]}",
             )
         return DockerSession(self._cli, container)
 
@@ -287,6 +291,18 @@ class HarborSandbox:
     def exec(self, request: ExecRequest) -> ExecResult:
         """One-shot run: start → copy ``workdir`` in → exec → collect → stop."""
         return run_request(self, request)
+
+
+_DAEMON_DOWN_MARKERS = (
+    "error during connect",
+    "Cannot connect to the Docker daemon",
+    "failed to connect to the docker API",
+    "Is the docker daemon running",
+)
+
+
+def _daemon_down(text: str) -> bool:
+    return any(marker in text for marker in _DAEMON_DOWN_MARKERS)
 
 
 _LOST_MARKERS = ("No such container", "is not running", "cannot exec in a stopped")

@@ -112,8 +112,14 @@ def test_build_failure_raises(tmp_path: Path) -> None:
     with pytest.raises(SandboxError, match="boom"):
         HarborSandbox(cli=cli).build(_spec(tmp_path))
     cli = FakeCLI({"image inspect": CLIResult(1, "", ""), "build ": CLIResult(None, "", "", True)})
-    with pytest.raises(SandboxError, match="timed out"):
+    with pytest.raises(SandboxInfraError, match="timed out") as info:
         HarborSandbox(cli=cli).build(_spec(tmp_path))
+    assert info.value.kind == "provider_error"
+    down = CLIResult(1, "", "ERROR: error during connect: Get http://x/_ping: EOF")
+    cli = FakeCLI({"image inspect": CLIResult(1, "", ""), "build ": down})
+    with pytest.raises(SandboxInfraError) as info:
+        HarborSandbox(cli=cli).build(_spec(tmp_path))
+    assert info.value.kind == "provider_error"
 
 
 def test_only_local_docker_is_supported() -> None:
