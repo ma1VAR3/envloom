@@ -96,8 +96,8 @@ def s3_storage(
     url: str, local_cache: WorkingSetCache | None = None, **options: Any
 ) -> FsspecStorage:
     """Factory for ``kind: s3``: any S3-compatible store (``endpoint_url`` in options)."""
-    if importlib.util.find_spec("s3fs") is None:
-        raise ConfigError("S3 storage needs the 's3' extra: pip install 'envloom[s3]'")
     if not url.startswith(("s3://", "s3a://")):
         raise ConfigError(f"backends.storage kind 's3' needs an s3:// URL, got {url!r}")
+    if importlib.util.find_spec("s3fs") is None:
+        raise ConfigError("S3 storage needs the 's3' extra: pip install 'envloom[s3]'")
     return fsspec_storage(url, local_cache, **options)

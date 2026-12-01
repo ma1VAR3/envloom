@@ -154,8 +154,8 @@ module = "envloom._version"
 ignore_errors = true
 
 [[tool.mypy.overrides]]
-# fsspec and its protocol packages ship no type information.
-module = ["fsspec", "fsspec.*", "s3fs", "s3fs.*"]
+# fsspec ships no type information; s3fs and psycopg are optional extras absent in CI.
+module = ["fsspec", "fsspec.*", "s3fs", "s3fs.*", "psycopg", "psycopg.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------

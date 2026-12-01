@@ -1,5 +1,6 @@
 """SQL-specific catalog behavior: URLs, WAL, migrations, bulk loads, observations."""
 
+import importlib.util
 import sqlite3
 from pathlib import Path
 
@@ -46,6 +47,10 @@ def test_bad_urls_raise_config_errors() -> None:
 
 
 def test_postgres_url_selects_psycopg_and_hides_password() -> None:
+    if importlib.util.find_spec("psycopg") is None:
+        with pytest.raises(ConfigError, match=r"envloom\[postgres\]"):
+            SqlCatalog("postgresql://user:secret@localhost:1/db")
+        return
     cat = SqlCatalog("postgresql://user:secret@localhost:1/db")
     assert cat.engine.dialect.driver == "psycopg"
     assert "secret" not in cat.url
