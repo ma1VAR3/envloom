@@ -36,11 +36,15 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "alembic>=1.13",
     "coverage>=7.6",
+    "fsspec>=2024.6",
+    "httpx>=0.27",
     "libcst>=1.4",
     "numpy>=1.26",
     "pydantic>=2.7",
     "pyyaml>=6.0",
+    "sqlalchemy>=2.0",
     "typer>=0.12",
 ]
 
@@ -53,6 +57,14 @@ Changelog = "https://github.com/ma1VAR3/envloom/blob/main/CHANGELOG.md"
 
 [project.scripts]
 envloom = "envloom.cli:app"
+
+[project.optional-dependencies]
+s3 = [
+    "s3fs>=2024.6",
+]
+postgres = [
+    "psycopg[binary]>=3.2",
+]
 
 [dependency-groups]
 dev = [
@@ -140,6 +152,11 @@ exclude = ["^archive/", "^tests/fixtures/"]
 [[tool.mypy.overrides]]
 module = "envloom._version"
 ignore_errors = true
+
+[[tool.mypy.overrides]]
+# fsspec ships no type information; s3fs and psycopg are optional extras absent in CI.
+module = ["fsspec", "fsspec.*", "s3fs", "s3fs.*", "psycopg", "psycopg.*"]
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
 # Tests
