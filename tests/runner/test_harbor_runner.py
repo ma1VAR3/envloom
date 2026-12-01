@@ -10,7 +10,12 @@ import pytest
 from envloom.errors import SandboxError
 from envloom.ids import make_task_id
 from envloom.runner import Runner, RunRequest
-from envloom.runner.harbor import ENV_FILE_VAR, HarborRunner, parse_trial
+from envloom.runner.harbor import (
+    ENV_FILE_VAR,
+    HarborRunner,
+    classify_harbor_exception,
+    parse_trial,
+)
 from envloom.schemas.profile import Pricing, TargetProfile
 
 SMOKE = Path(__file__).parents[1] / "fixtures" / "harbor" / "smoke"
@@ -116,7 +121,7 @@ def test_parse_trial_variants(tmp_path: Path) -> None:
     crashed = dict(base, exception_info={"exception_type": "DockerBuildError"})
     bad = parse_trial(_trial(tmp_path / "j", "c", crashed, None), task_id=tid, request=req)
     assert bad.infra_error and bad.reward is None
-    assert bad.infra_error_kind == "harbor:DockerBuildError"
+    assert bad.infra_error_kind == "image_build"
 
     timeout = dict(base, exception_info={"exception_type": "AgentTimeoutError"})
     slow = parse_trial(_trial(tmp_path / "j", "d", timeout, _UNITS), task_id=tid, request=req)
@@ -124,7 +129,7 @@ def test_parse_trial_variants(tmp_path: Path) -> None:
 
     empty = dict(base, verifier_result=None)
     none = parse_trial(_trial(tmp_path / "j", "e", empty, None), task_id=tid, request=req)
-    assert none.infra_error_kind == "no_verifier_result"
+    assert none.infra_error_kind == "missing_output"
 
     infra_units = dict(_UNITS, infra_error=True, infra_error_kind="verifier_timeout")
     inf = parse_trial(_trial(tmp_path / "j", "f", base, infra_units), task_id=tid, request=req)
@@ -133,7 +138,7 @@ def test_parse_trial_variants(tmp_path: Path) -> None:
     broken = parse_trial(
         _trial(tmp_path / "j", "g", base, {"nonsense": 1}), task_id=tid, request=req
     )
-    assert broken.infra_error_kind == "invalid_units_json"
+    assert broken.infra_error_kind == "verifier_crash"
 
 
 def test_run_retries_infra_errors_once(tmp_path: Path) -> None:
@@ -186,3 +191,23 @@ def test_harbor_smoke(tmp_path: Path, agent: str, expected: float) -> None:
     assert result.reward == expected
     assert len(result.units) == 2
     assert all(u.outcome == ("solved" if expected else "unsolved") for u in result.units)
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind"),
+    [
+        ("VerifierTimeoutError", "verifier_timeout"),
+        ("VerifierOutputParseError", "verifier_crash"),
+        ("RewardFileNotFoundError", "missing_output"),
+        ("ImagePullError", "image_pull"),
+        ("DockerBuildError", "image_build"),
+        ("EnvironmentStartTimeoutError", "sandbox_start"),
+        ("OutOfMemoryError", "resource_exhausted"),
+        ("ConnectionResetError", "network"),
+        ("RateLimitError", "provider_error"),
+        ("ContainerDiedError", "sandbox_lost"),
+        ("ValueError", "other"),
+    ],
+)
+def test_classify_harbor_exception(exc: str, kind: str) -> None:
+    assert classify_harbor_exception(exc) == kind

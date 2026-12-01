@@ -7,8 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from envloom.errors import SandboxError
-from envloom.sandbox import EnvironmentSpec, ExecRequest, ImageRef, SandboxBackend
+from envloom.errors import SandboxError, SandboxInfraError
+from envloom.sandbox import (
+    EnvironmentSpec,
+    ExecRequest,
+    ImageRef,
+    SandboxBackend,
+    SandboxSession,
+    SandboxSpec,
+    check_network_isolation,
+)
 from envloom.sandbox.harbor import (
     CLIResult,
     HarborSandbox,
@@ -113,74 +121,138 @@ def test_only_local_docker_is_supported() -> None:
         HarborSandbox(env="modal")
 
 
+def _spec_box(**kw: object) -> SandboxSpec:
+    data: dict[str, object] = {
+        "image": ImageRef(tag="envloom-0123456789ab"),
+        "env": {"B": "2", "A": "1"},
+    }
+    data.update(kw)
+    return SandboxSpec.model_validate(data)
+
+
 def _request(tmp_path: Path, **kw: object) -> ExecRequest:
     data: dict[str, object] = {
         "image": ImageRef(tag="envloom-0123456789ab"),
         "command": ["python", "-c", "print(1)"],
         "workdir": tmp_path,
-        "env": {"B": "2", "A": "1"},
+        "env": {"K": "V"},
     }
     data.update(kw)
     return ExecRequest.model_validate(data)
 
 
-def test_create_args_isolate_the_container(tmp_path: Path) -> None:
+def test_run_args_isolate_the_container() -> None:
     sb = HarborSandbox(cli=FakeCLI())
-    args = sb.create_args(_request(tmp_path, cpus=3, memory_mb=1024), "c1")
-    assert args[:3] == ["create", "--name", "c1"]
+    args = sb.run_args(_spec_box(cpus=3, memory_mb=1024, max_lifetime_s=60), "c1")
+    assert args[:3] == ["run", "--detach", "--rm"]
     assert args[args.index("--network") + 1] == "none"
+    assert args[args.index("--pull") + 1] == "never"
     assert args[args.index("--cpus") + 1] == "3"
     assert args[args.index("--memory") + 1] == "1024m"
     assert "--pids-limit" in args
     assert args.index("A=1") < args.index("B=2")  # sorted env
-    assert args[-4:] == ["envloom-0123456789ab", "python", "-c", "print(1)"]
+    assert args[-2:] == ["envloom-0123456789ab", "60"] and args[-4:-2] == ["--entrypoint", "sleep"]
     assert "-v" not in args and "--volume" not in args and "--mount" not in args
-    net = sb.create_args(_request(tmp_path, network=True), "c2")
+    net = sb.run_args(_spec_box(network=True), "c2")
     assert net[net.index("--network") + 1] == "bridge"
 
 
-def test_exec_copies_in_runs_collects_and_cleans_up(tmp_path: Path) -> None:
+def test_start_failure_raises_infra_error() -> None:
+    cli = FakeCLI({"run --detach": CLIResult(125, "", "no such image")})
+    with pytest.raises(SandboxInfraError) as info:
+        HarborSandbox(cli=cli).start(_spec_box())
+    assert info.value.kind == "sandbox_start" and cli.calls[-1][0] == "rm"
+
+
+def test_session_exec_put_get_stop(tmp_path: Path) -> None:
+    cli = FakeCLI({"exec --workdir": CLIResult(3, "out", "err")})
+    box = HarborSandbox(cli=cli).start(_spec_box())
+    assert isinstance(box, SandboxSession) and box.id.startswith("envloom-")
+    res = box.exec(["python", "x.py"], cwd="/work", env={"Z": "1"}, timeout_s=5)
+    assert (res.exit_code, res.stdout, res.infra_error) == (3, "out", None)
+    call = cli.calls[-1]
+    assert call[:3] == ["exec", "--workdir", "/work"] and "Z=1" in call
+    assert call[-2:] == ["python", "x.py"] and "sh" in call
+    (tmp_path / "d").mkdir()
+    box.put(tmp_path / "d", "/work")
+    assert cli.calls[-2] == ["exec", box.id, "mkdir", "-p", "/work"]
+    assert cli.calls[-1] == ["cp", f"{tmp_path / 'd'}/.", f"{box.id}:/work"]
+    (tmp_path / "f.txt").write_text("x")
+    box.put(tmp_path / "f.txt", "/a/b/f.txt")
+    assert cli.calls[-2][-1] == "/a/b" and cli.calls[-1][-1] == f"{box.id}:/a/b/f.txt"
+    assert box.get("/work/missing", tmp_path / "m") is False  # fake cp produced nothing
+    box.stop()
+    box.stop()
+    assert [c[0] for c in cli.calls].count("rm") == 1
+    assert box.exec(["true"]).infra_error == "sandbox_lost"
+
+
+def test_session_get_missing_and_lost() -> None:
+    cli = FakeCLI({"exec envloom": CLIResult(1, "", "")})
+    box = HarborSandbox(cli=cli).start(_spec_box())
+    assert box.get("/work/nope", Path("unused")) is False
+    cli.rules = {"exec envloom": CLIResult(1, "", "Error: No such container: x")}
+    with pytest.raises(SandboxInfraError) as info:
+        box.get("/work/x", Path("unused"))
+    assert info.value.kind == "sandbox_lost"
+    with pytest.raises(SandboxInfraError):
+        box.put(Path("/nonexistent-dir-envloom"), "/work")
+
+
+def test_session_exec_timeout_kills_process() -> None:
+    cli = FakeCLI({"exec envloom": CLIResult(None, "", "", timed_out=True)})
+    box = HarborSandbox(cli=cli).start(_spec_box())
+    res = box.exec(["sleep", "99"], timeout_s=1)
+    assert res.timed_out and res.exit_code is None
+    assert "kill -9" in cli.calls[-1][-1]
+
+
+def test_session_exec_classifies_infra() -> None:
     cli = FakeCLI(
         {
-            "start --attach": CLIResult(3, "out", "err"),
-            "inspect --format": CLIResult(0, "3 false\n", ""),
+            "exec envloom": CLIResult(137, "", ""),
+            "inspect --format": CLIResult(0, "true false", ""),
         }
     )
+    box = HarborSandbox(cli=cli).start(_spec_box())
+    assert box.exec(["x"]).infra_error == "resource_exhausted"
+    cli.rules = {"exec envloom": CLIResult(1, "", "Error response: container is not running")}
+    assert box.exec(["x"]).infra_error == "sandbox_lost"
+    cli.rules = {"exec envloom": CLIResult(137, "", ""), "inspect --format": CLIResult(1, "", "")}
+    assert box.exec(["x"]).infra_error == "resource_exhausted"
+    cli.rules = {
+        "exec envloom": CLIResult(137, "", ""),
+        "inspect --format": CLIResult(0, "false true", ""),
+    }
+    assert box.exec(["x"]).infra_error is None
+
+
+def test_one_shot_exec_uses_a_session(tmp_path: Path) -> None:
+    cli = FakeCLI()
     req = _request(tmp_path, collect=["r.xml", "/etc/passwd", "../x"], out_dir=tmp_path / "o")
     res = HarborSandbox(cli=cli).exec(req)
-    assert (res.exit_code, res.stdout, res.timed_out, res.infra_error) == (3, "out", False, None)
+    assert res.exit_code == 0 and res.infra_error is None
     verbs = [c[0] for c in cli.calls]
-    assert verbs[:3] == ["create", "cp", "start"] and verbs[-1] == "rm"
-    copy_in = cli.calls[1]
-    assert copy_in[1] == f"{tmp_path}/." and copy_in[2].endswith(":/work")
-    copies_out = [c for c in cli.calls if c[0] == "cp"][1:]
-    assert len(copies_out) == 1 and copies_out[0][1].endswith(":/work/r.xml")
+    assert verbs[0] == "run" and verbs[-1] == "rm"
+    copies = [c for c in cli.calls if c[0] == "cp"]
+    assert copies[0][-1].endswith(":/work")
+    assert len(copies) == 2 and copies[1][1].endswith(":/work/r.xml")  # unsafe paths skipped
+    failing = FakeCLI({"run --detach": CLIResult(1, "", "daemon down")})
+    res = HarborSandbox(cli=failing).exec(req)
+    assert res.infra_error == "sandbox_start" and "daemon down" in res.infra_detail
 
 
-def test_exec_timeout_kills(tmp_path: Path) -> None:
-    cli = FakeCLI({"start --attach": CLIResult(None, "", "", timed_out=True)})
-    res = HarborSandbox(cli=cli).exec(_request(tmp_path))
-    assert res.timed_out and res.exit_code is None
-    assert [c[0] for c in cli.calls if c[0] == "kill"] == ["kill"]
-    assert cli.calls[-1][0] == "rm"
-
-
-def test_exec_classifies_infra_errors(tmp_path: Path) -> None:
-    cli = FakeCLI({"create --name": CLIResult(1, "", "no such image")})
-    res = HarborSandbox(cli=cli).exec(_request(tmp_path))
-    assert res.infra_error == "create_failed" and cli.calls[-1][0] == "rm"
-    cli = FakeCLI({"cp ": CLIResult(1, "", "disk")})
-    assert HarborSandbox(cli=cli).exec(_request(tmp_path)).infra_error == "copy_in_failed"
-    cli = FakeCLI({"inspect --format": CLIResult(0, "137 true", "")})
-    assert HarborSandbox(cli=cli).exec(_request(tmp_path)).infra_error == "oom_killed"
-    cli = FakeCLI(
-        {
-            "start --attach": CLIResult(125, "", "Error response from daemon: x"),
-            "inspect --format": CLIResult(1, "", ""),
-        }
+def test_pull(tmp_path: Path) -> None:
+    present = FakeCLI({"image inspect": CLIResult(0, "sha256:id", "")})
+    ref = HarborSandbox(cli=present).pull("reg.example/x@sha256:" + "a" * 64)
+    assert ref.digest == "sha256:" + "a" * 64 and ref.registry_ref == ref.tag
+    assert all(c[0] != "pull" for c in present.calls)
+    missing = FakeCLI(
+        {"image inspect": CLIResult(1, "", ""), "pull --quiet": CLIResult(1, "", "denied")}
     )
-    res = HarborSandbox(cli=cli).exec(_request(tmp_path))
-    assert res.exit_code == 125 and res.infra_error == "docker_error"
+    with pytest.raises(SandboxInfraError) as info:
+        HarborSandbox(cli=missing).pull("reg.example/x:1")
+    assert info.value.kind == "image_pull"
 
 
 def test_subprocess_cli_missing_binary() -> None:
@@ -212,12 +284,14 @@ def test_docker_build_exec_collect(tmp_path: Path) -> None:
     ctx.mkdir()
     sb = HarborSandbox()
     image = sb.build(
-        EnvironmentSpec(
-            dockerfile="FROM python:3.12-slim\nWORKDIR /work\n", context_dir=ctx
-        )
+        EnvironmentSpec(dockerfile="FROM python:3.12-slim\nWORKDIR /work\n", context_dir=ctx)
     )
-    assert sb.build(EnvironmentSpec(dockerfile="FROM python:3.12-slim\nWORKDIR /work\n",
-                                    context_dir=ctx)).tag == image.tag
+    assert (
+        sb.build(
+            EnvironmentSpec(dockerfile="FROM python:3.12-slim\nWORKDIR /work\n", context_dir=ctx)
+        ).tag
+        == image.tag
+    )
     work = tmp_path / "w"
     work.mkdir()
     (work / "in.txt").write_text("hello")
@@ -229,8 +303,14 @@ def test_docker_build_exec_collect(tmp_path: Path) -> None:
         "except Exception: print('NONET')\n"
     )
     res = sb.exec(
-        ExecRequest(image=image, command=["python", "-c", script], workdir=work,
-                    collect=["out"], out_dir=tmp_path / "o", timeout_s=120)
+        ExecRequest(
+            image=image,
+            command=["python", "-c", script],
+            workdir=work,
+            collect=["out"],
+            out_dir=tmp_path / "o",
+            timeout_s=120,
+        )
     )
     assert res.exit_code == 0, res.stderr
     assert "NONET" in res.stdout
@@ -238,3 +318,30 @@ def test_docker_build_exec_collect(tmp_path: Path) -> None:
     assert not (work / "out").exists()
     slow = sb.exec(ExecRequest(image=image, command=["sleep", "30"], workdir=work, timeout_s=2))
     assert slow.timed_out
+
+
+@pytest.mark.docker
+def test_docker_session_and_network_isolation(tmp_path: Path) -> None:
+    if not _docker_ok():
+        pytest.skip("docker daemon not available")
+    sb = HarborSandbox()
+    image = sb.build(
+        EnvironmentSpec(dockerfile="FROM python:3.12-slim\nWORKDIR /work\n", context_dir=tmp_path)
+    )
+    gate = check_network_isolation(sb, image)
+    assert gate.passed, gate.details_ref
+    with sb.start(SandboxSpec(image=image, env={"GREETING": "hi"}, max_lifetime_s=120)) as box:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "a.txt").write_text("A\n")
+        box.put(tmp_path / "src", "/app/data")
+        res = box.exec(
+            ["sh", "-c", "cat data/a.txt; echo $GREETING $X"], cwd="/app", env={"X": "y"}
+        )
+        assert res.stdout.split() == ["A", "hi", "y"]
+        slow = box.exec(["sleep", "30"], timeout_s=2)
+        assert slow.timed_out
+        assert box.exec(["true"]).exit_code == 0  # still usable after a timeout
+        assert box.get("/app/data", tmp_path / "back")
+        assert (tmp_path / "back" / "a.txt").read_text() == "A\n"
+        assert not box.get("/nope", tmp_path / "x")
+    assert box.exec(["true"]).infra_error == "sandbox_lost"

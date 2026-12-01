@@ -72,6 +72,10 @@ Every materialized task's verifier MUST write, in addition to Harbor's `/logs/ve
 - `infra_error: true` when the verifier itself failed (timeout due to resource starvation, container error, crash
   outside agent code). The reward file then contains the configured `infra_error_reward` (default `0`) **but**
   consumers MUST treat the rollout as invalid ([D-18](00-vision-and-decisions.md#d-18)). Our adapters do this.
+- `infra_error_kind` MUST be one of the fixed `InfraErrorKind` values ([02 §4.6](02-concepts-and-data-model.md)):
+  `image_build`, `image_pull`, `sandbox_start`, `sandbox_lost`, `agent_timeout`, `verifier_timeout`,
+  `verifier_crash`, `missing_output`, `resource_exhausted`, `network`, `provider_error`, `other`. Verifiers
+  typically emit `verifier_timeout`, `verifier_crash` or `missing_output`.
 - Verifier logic is deterministic; it never calls an LLM unless the family enables Tier 3 ([10](10-llm-usage-tiers.md)).
 
 ## 4. Composition rules

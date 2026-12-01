@@ -179,12 +179,31 @@ RolloutResult:
   reward: float | null                 # as computed by the verifier for the configured mode
   units: [{unit_id, outcome: "solved"|"unsolved"|"error"}]   # from units.json
   regressions: int
-  infra_error: bool; infra_error_kind: str | null            # D-18: excluded from learning
+  infra_error: bool; infra_error_kind: InfraErrorKind | null # D-18: excluded from learning
   usage: {steps: int|null, input_tokens: int|null, output_tokens: int|null, wall_s: float|null, cost_usd: float|null}
   is_eval_only: bool                   # true for held-out probes (not used for gradient)
   trajectory_ref: str | null           # optional pointer to stored trajectory
   timestamp: datetime; worker_id: str | null
 ```
+
+`InfraErrorKind` [DECIDED, Phase 1] is a fixed vocabulary shared by sandbox backends (`ExecResult.infra_error`),
+runners, verifiers (`units.json`) and rollout results, so infra failures can be counted and compared across backends
+(`envloom.schemas._base.InfraErrorKind`):
+
+| Kind | Meaning |
+|---|---|
+| `image_build` | An image could not be built |
+| `image_pull` | A pre-built image could not be pulled |
+| `sandbox_start` | A sandbox/container could not be started (or files could not be copied in) |
+| `sandbox_lost` | A running sandbox disappeared (crashed, evicted, lifetime expired) |
+| `agent_timeout` | The runtime stopped the agent for infrastructure reasons (agent-caused timeouts are scored, not infra) |
+| `verifier_timeout` | The verifier exceeded its timeout while resource-starved |
+| `verifier_crash` | The verifier crashed outside agent code, or wrote invalid output |
+| `missing_output` | Expected output (reward files, junit, runner results) is missing |
+| `resource_exhausted` | Out of memory, disk or process limits |
+| `network` | Network failure between envloom/the runtime and the sandbox |
+| `provider_error` | The container or inference provider returned an error |
+| `other` | Anything else (the detail goes to logs/`infra_detail`) |
 
 ### 4.7 Event log record (JSONL)
 ```

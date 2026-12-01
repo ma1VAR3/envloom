@@ -48,6 +48,28 @@ implementations through entry points (`envloom.storage`, `envloom.catalog`, `env
 - Credentials are never stored by envloom. They come from environment variables or the storage library's standard
   credential chain.
 
+### 2.1a Sandbox semantics [DEFAULT, Phase 1]
+- **Two levels.** `exec(ExecRequest)` is a one-shot run: the request's `workdir` is *copied* (never
+  bind-mounted) to `/work`, the command runs, `collect` paths are copied back. The **lifecycle API** is what a
+  remote container runtime implements: `start(SandboxSpec) -> SandboxSession` (`image`, `cpus`, `memory_mb`,
+  `network` default off, `env`, `max_lifetime_s`), and on the session `exec(command, cwd, env, timeout_s)`,
+  `put(local, remote)`, `get(remote, local) -> bool` (false if missing) and an idempotent `stop()`; sessions are
+  context managers. `envloom.sandbox.run_request` derives `exec(request)` from the lifecycle API, so one-shot runs
+  behave identically on every backend.
+- **Images.** `build(EnvironmentSpec)` builds and reuses content-addressed images (`envloom-<sha12>`);
+  `pull(ref)` makes a pre-built registry image (`name@sha256:…`) available, recorded as `ImageRef.registry_ref`.
+- **Failures.** Infrastructure failures are never exceptions in `exec`; they set `ExecResult.infra_error` to one
+  of the fixed `InfraErrorKind` values ([02 §4.6](02-concepts-and-data-model.md)) plus a free-text `infra_detail`.
+  Lifecycle calls raise `SandboxInfraError` (with `.kind`).
+- **Requirement on every backend: network isolation.** A sandbox started with `network=False` MUST NOT be able
+  to open outbound connections. `envloom.sandbox.check_network_isolation(backend, image)` starts such a sandbox,
+  attempts TCP connections to public IPs and a DNS lookup, and returns a `GateResult`; backends must pass it
+  before they are used for verifiers or onboarding runs. (The test-only `unsafe_local` backend fails it by design.)
+- **Default backend** (`harbor`): local Docker via the docker CLI. A session is a detached `--rm` container whose
+  main process is `sleep <max_lifetime_s>`, with `--network none`, CPU/memory/pids limits and `--pull never`;
+  commands run through `docker exec` (a timed-out command is killed by PID and the session stays usable), files
+  move with `docker cp`. Images need `/bin/sh` and `sleep`.
+
 ### 2.2 Catalog semantics
 - The catalog is an **index**. Storage plus event logs remain sufficient to rebuild it (`envloom catalog rebuild`).
 - Schema migrations are versioned (Alembic) and run explicitly (`envloom catalog migrate`).

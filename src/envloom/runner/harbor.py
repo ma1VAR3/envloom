@@ -25,11 +25,12 @@ from pydantic import ValidationError
 from envloom.errors import SandboxError
 from envloom.ids import make_task_id
 from envloom.runner.base import RunRequest
+from envloom.schemas._base import InfraErrorKind
 from envloom.schemas.profile import TargetProfile
 from envloom.schemas.rollout import RolloutResult, RolloutUnit, Usage
 from envloom.schemas.verifier import VerifierOutput
 
-__all__ = ["ENV_FILE_VAR", "HarborRunner"]
+__all__ = ["ENV_FILE_VAR", "HarborRunner", "classify_harbor_exception"]
 
 logger = logging.getLogger(__name__)
 
@@ -200,16 +201,17 @@ def parse_trial(trial_dir: Path, *, task_id: str, request: RunRequest) -> Rollou
     exception = data.get("exception_info") or None
     exc_type = str(exception.get("exception_type", "unknown")) if exception else None
     usage = _usage(data)
-    infra_kind: str | None = None
+    infra_kind: InfraErrorKind | None = None
     if exc_type is not None and exc_type not in _AGENT_FAULTS:
-        infra_kind = f"harbor:{exc_type}"
+        infra_kind = classify_harbor_exception(exc_type)
+        logger.warning("trial %s: Harbor exception %s -> %s", rollout_id, exc_type, infra_kind)
     units_file = trial_dir / "verifier" / "units.json"
     verifier: VerifierOutput | None = None
     if units_file.exists():
         try:
             verifier = VerifierOutput.model_validate_json(units_file.read_text(encoding="utf-8"))
         except ValidationError:
-            infra_kind = infra_kind or "invalid_units_json"
+            infra_kind = infra_kind or "verifier_crash"
     rewards = (data.get("verifier_result") or {}).get("rewards") or {}
     reward: float | None = None
     units: list[RolloutUnit] = []
@@ -219,11 +221,11 @@ def parse_trial(trial_dir: Path, *, task_id: str, request: RunRequest) -> Rollou
         units = [RolloutUnit(unit_id=u.unit_id, outcome=u.outcome) for u in verifier.units]
         regressions = verifier.regressions.count
         if verifier.infra_error:
-            infra_kind = infra_kind or verifier.infra_error_kind or "verifier_infra_error"
+            infra_kind = infra_kind or verifier.infra_error_kind or "other"
     elif "reward" in rewards:
         reward = float(rewards["reward"])
     elif infra_kind is None:
-        infra_kind = "no_verifier_result"
+        infra_kind = "missing_output"
     if infra_kind is not None:
         reward = None
     return RolloutResult(
@@ -239,6 +241,37 @@ def parse_trial(trial_dir: Path, *, task_id: str, request: RunRequest) -> Rollou
         trajectory_ref=str(trial_dir / "agent"),
         timestamp=_parse_time(data.get("finished_at")),
     )
+
+
+#: Substrings of Harbor exception type names, in priority order, and their infra kind (D-18).
+_HARBOR_KINDS: tuple[tuple[str, InfraErrorKind], ...] = (
+    ("VerifierTimeout", "verifier_timeout"),
+    ("Verifier", "verifier_crash"),
+    ("RewardFile", "missing_output"),
+    ("Pull", "image_pull"),
+    ("Build", "image_build"),
+    ("Image", "image_build"),
+    ("EnvironmentStart", "sandbox_start"),
+    ("Start", "sandbox_start"),
+    ("Setup", "sandbox_start"),
+    ("Memory", "resource_exhausted"),
+    ("Network", "network"),
+    ("Connection", "network"),
+    ("RateLimit", "provider_error"),
+    ("Api", "provider_error"),
+    ("API", "provider_error"),
+    ("Environment", "sandbox_lost"),
+    ("Container", "sandbox_lost"),
+    ("Sandbox", "sandbox_lost"),
+)
+
+
+def classify_harbor_exception(exc_type: str) -> InfraErrorKind:
+    """Map a Harbor exception type name onto the fixed :data:`InfraErrorKind` vocabulary."""
+    for needle, kind in _HARBOR_KINDS:
+        if needle in exc_type:
+            return kind
+    return "other"
 
 
 def _usage(data: dict[str, Any]) -> Usage:

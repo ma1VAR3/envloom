@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from envloom.sandbox.base import ExecRequest, ImageRef, SandboxBackend
+from envloom.schemas._base import InfraErrorKind
 
 __all__ = ["RunSetup", "SuiteInventory", "SuiteRun", "analyze_runs", "run_suite"]
 
@@ -49,7 +50,7 @@ class SuiteRun:
     exit_code: int | None
     wall_s: float
     timed_out: bool = False
-    infra_error: str | None = None
+    infra_error: InfraErrorKind | None = None
     installed: bool = False
     no_addopts: bool = False
     coverage_json: dict[str, object] | None = None
@@ -132,7 +133,7 @@ def _parse(
     out: Path,
     exit_code: int | None,
     timed_out: bool,
-    infra_error: str | None,
+    infra_error: InfraErrorKind | None,
     duration: float,
     output: str,
 ) -> SuiteRun:
@@ -172,7 +173,7 @@ def _parse(
     if not log_tail:
         log_tail = "\n".join(output.splitlines()[-40:])
     if infra_error is None and not timed_out and not summary:
-        infra_error = "runner_failed"
+        infra_error = "missing_output"
     raw_code = summary.get("exit_code")
     code = raw_code if isinstance(raw_code, int) else pytest_exit
     if code is None and not timed_out:

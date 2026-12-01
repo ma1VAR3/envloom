@@ -1,14 +1,15 @@
 """The default sandbox backend: Harbor-compatible images on local Docker (``docs/17`` §2, D-27).
 
-envloom's own container work (onboarding test runs, validation gates) needs two operations, *build
-an image* and *run one command in a fresh container*. Both are done here with the ``docker`` CLI,
-invoked with argument lists (never a shell). Images are the same Docker images Harbor's ``docker``
-environment runs, so a repository environment built here is reused by Harbor tasks. Agent rollouts
-go through :class:`envloom.runner.harbor.HarborRunner` instead, which drives the Harbor CLI.
+Everything goes through the ``docker`` CLI with argument lists (never a host shell): content-hashed
+image builds, registry pulls, and sessions. A session is a detached container whose main process
+is ``sleep <max_lifetime_s>``; commands run with ``docker exec`` and files move with ``docker cp``.
+Images are plain Docker images that Harbor's ``docker`` environment runs too. Agent rollouts go
+through :class:`envloom.runner.harbor.HarborRunner` instead, which drives the Harbor CLI.
 
-Isolation rules (AGENTS.md §5, docs/11 §2): the working directory is *copied* into the container
-(never bind-mounted), the network is off unless a request asks for it, CPU, memory and process
-limits are always set, timed-out containers are killed, and every container is removed afterwards.
+Isolation rules (AGENTS.md §5, docs/11 §2): files are *copied* in (never bind-mounted), the
+network is off unless requested, CPU, memory and process limits are always set, timed-out commands
+are killed, and every container is removed on stop (or by ``--rm`` when its lifetime ends).
+Images need ``/bin/sh`` and ``sleep`` (all Debian/Alpine-based Python images have them).
 """
 
 import hashlib
@@ -20,25 +21,36 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Protocol
+from pathlib import Path, PurePosixPath
+from types import TracebackType
+from typing import Protocol, Self
 
-from envloom.errors import SandboxError
+from envloom.errors import SandboxError, SandboxInfraError
 from envloom.ids import canonical_json, sha256_hex
-from envloom.sandbox.base import EnvironmentSpec, ExecRequest, ExecResult, ImageRef
+from envloom.sandbox.base import (
+    WORKDIR,
+    EnvironmentSpec,
+    ExecRequest,
+    ExecResult,
+    ImageRef,
+    SandboxSpec,
+)
+from envloom.sandbox.common import run_request
+from envloom.schemas._base import InfraErrorKind
 
-__all__ = ["DockerCLI", "HarborSandbox", "SubprocessDockerCLI", "context_digest", "image_tag"]
+__all__ = [
+    "DockerCLI",
+    "DockerSession",
+    "HarborSandbox",
+    "SubprocessDockerCLI",
+    "context_digest",
+    "image_tag",
+]
 
 logger = logging.getLogger(__name__)
 
-#: Path inside the container where ``ExecRequest.workdir`` is copied.
-CONTAINER_WORKDIR = "/work"
-
 #: Files never part of a build context hash (written by tools, not content).
 _VOLATILE_NAMES = frozenset({".DS_Store", "__pycache__", ".pytest_cache", ".mypy_cache"})
-
-#: Exit codes ``docker`` itself uses for "the container command could not be run".
-_DOCKER_RUN_ERRORS = {125: "docker_error", 126: "command_not_executable", 127: "command_not_found"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,10 +191,12 @@ class HarborSandbox:
             logger.info("building image %s", tag)
             result = self._cli(args, timeout=self.build_timeout_s)
         if result.timed_out:
-            raise SandboxError(f"docker build of {tag} timed out after {self.build_timeout_s:.0f}s")
+            raise SandboxInfraError(
+                "image_build", f"docker build of {tag} timed out after {self.build_timeout_s:.0f}s"
+            )
         if result.returncode != 0:
             tail = "\n".join((result.stdout + result.stderr).splitlines()[-40:])
-            raise SandboxError(f"docker build of {tag} failed:\n{tail}")
+            raise SandboxInfraError("image_build", f"docker build of {tag} failed:\n{tail}")
         digest = self._image_id(tag)
         return ImageRef(tag=tag, digest=digest)
 
@@ -200,130 +214,225 @@ class HarborSandbox:
             return result.stdout.strip()
         return None
 
-    # ------------------------------------------------------------------- exec
-    def create_args(self, request: ExecRequest, container: str) -> list[str]:
-        """Arguments of the ``docker create`` call for ``request`` (no leading ``docker``)."""
+    # ------------------------------------------------------------------- pull
+    def pull(self, ref: str) -> ImageRef:
+        """Pull a registry image (``name@sha256:…`` recommended) unless it is already present.
+
+        Raises:
+            SandboxInfraError: Kind ``image_pull`` if the pull fails.
+        """
+        existing = self._image_id(ref)
+        if existing is None:
+            result = self._cli(["pull", "--quiet", ref], timeout=self.build_timeout_s)
+            if result.returncode != 0:
+                raise SandboxInfraError(
+                    "image_pull", f"docker pull {ref} failed: {result.stderr.strip()[-1000:]}"
+                )
+            existing = self._image_id(ref)
+        digest = ref.split("@", 1)[1] if "@" in ref else existing
+        return ImageRef(tag=ref, digest=digest, registry_ref=ref)
+
+    # ------------------------------------------------------------------ start
+    def run_args(self, spec: SandboxSpec, container: str) -> list[str]:
+        """Arguments of the ``docker run`` call that starts a session (no leading ``docker``).
+
+        The container's main process is ``sleep <max_lifetime_s>`` with ``--rm``, so a session
+        that is never stopped removes itself when its lifetime ends.
+        """
         args = [
-            "create",
+            "run",
+            "--detach",
+            "--rm",
+            "--pull",
+            "never",
             "--name",
             container,
             "--label",
             "envloom=1",
             "--network",
-            "bridge" if request.network else "none",
+            "bridge" if spec.network else "none",
             "--cpus",
-            str(request.cpus),
+            str(spec.cpus),
             "--memory",
-            f"{request.memory_mb}m",
+            f"{spec.memory_mb}m",
             "--memory-swap",
-            f"{request.memory_mb}m",
+            f"{spec.memory_mb}m",
             "--pids-limit",
             str(self.pids_limit),
             "--workdir",
-            CONTAINER_WORKDIR,
+            WORKDIR,
         ]
-        for key, value in sorted(request.env.items()):
+        for key, value in sorted(spec.env.items()):
             args += ["--env", f"{key}={value}"]
-        args.append(request.image.tag)
-        args += request.command
+        args += ["--entrypoint", "sleep", spec.image.tag, f"{int(spec.max_lifetime_s)}"]
         return args
 
-    def exec(self, request: ExecRequest) -> ExecResult:
-        """Run ``request`` in a fresh container and copy ``collect`` paths back.
+    def start(self, spec: SandboxSpec) -> "DockerSession":
+        """Start a detached container that lives until stopped or ``max_lifetime_s`` passes.
 
-        Failures of Docker itself (container creation, copying) are reported as ``infra_error``,
-        not raised. Raises only :class:`SandboxError` when Docker is not installed.
+        Raises:
+            SandboxInfraError: Kind ``sandbox_start`` if Docker cannot start it.
         """
         container = f"envloom-{uuid.uuid4().hex[:16]}"
+        result = self._cli(self.run_args(spec, container), timeout=300)
+        if result.returncode != 0:
+            self._cli(["rm", "--force", container], timeout=120)
+            raise SandboxInfraError(
+                "sandbox_start", f"docker run failed: {result.stderr.strip()[-1000:]}"
+            )
+        return DockerSession(self._cli, container)
+
+    # ------------------------------------------------------------------- exec
+    def exec(self, request: ExecRequest) -> ExecResult:
+        """One-shot run: start → copy ``workdir`` in → exec → collect → stop."""
+        return run_request(self, request)
+
+
+_LOST_MARKERS = ("No such container", "is not running", "cannot exec in a stopped")
+
+
+class DockerSession:
+    """A running container driven through ``docker exec`` and ``docker cp``."""
+
+    def __init__(self, cli: DockerCLI, container: str) -> None:
+        self._cli = cli
+        self._container = container
+        self._stopped = False
+        self._seq = 0
+
+    @property
+    def id(self) -> str:
+        """The container name."""
+        return self._container
+
+    def _lost(self, result: CLIResult) -> bool:
+        return any(marker in result.stderr for marker in _LOST_MARKERS)
+
+    def exec(
+        self,
+        command: list[str],
+        *,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout_s: float = 600.0,
+    ) -> ExecResult:
+        """Run ``command``; a timed-out process is killed by PID and the session stays usable."""
         start = time.monotonic()
-        try:
-            created = self._cli(self.create_args(request, container), timeout=120)
-            if created.returncode != 0:
-                return _infra("create_failed", created, start)
-            copied = self._cli(
-                ["cp", f"{request.workdir}/.", f"{container}:{CONTAINER_WORKDIR}"], timeout=600
-            )
-            if copied.returncode != 0:
-                return _infra("copy_in_failed", copied, start)
-            ran = self._cli(["start", "--attach", container], timeout=request.timeout_s)
-            if ran.timed_out:
-                self._cli(["kill", container], timeout=60)
-            state = self._cli(
-                ["inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", container],
-                timeout=60,
-            )
-            duration = time.monotonic() - start
-            self._collect(request, container)
-            if ran.timed_out:
-                return ExecResult(
-                    exit_code=None,
-                    stdout=ran.stdout,
-                    stderr=ran.stderr,
-                    duration_s=duration,
-                    timed_out=True,
-                )
-            exit_code, oom = _parse_state(state.stdout)
-            if exit_code is None:
-                exit_code = ran.returncode
-            infra_error = None
-            if oom:
-                infra_error = "oom_killed"
-            elif ran.returncode in _DOCKER_RUN_ERRORS and "Error response from daemon" in (
-                ran.stderr
-            ):
-                infra_error = _DOCKER_RUN_ERRORS[ran.returncode]
+        if self._stopped:
+            return _lost_result("session is stopped", start)
+        self._seq += 1
+        pidfile = f"/tmp/.envloom-exec-{self._seq}.pid"
+        args = ["exec"]
+        if cwd is not None:
+            args += ["--workdir", cwd]
+        for key, value in sorted((env or {}).items()):
+            args += ["--env", f"{key}={value}"]
+        # ``sh`` records the PID and then execs the command, so a timeout can kill exactly it.
+        args += [self._container, "sh", "-c", f'echo $$ > {pidfile}; exec "$@"', "sh", *command]
+        ran = self._cli(args, timeout=timeout_s)
+        duration = time.monotonic() - start
+        if ran.timed_out:
+            kill = f"kill -9 -$(cat {pidfile}) 2>/dev/null; kill -9 $(cat {pidfile}) 2>/dev/null"
+            self._cli(["exec", self._container, "sh", "-c", kill], timeout=60)
             return ExecResult(
-                exit_code=exit_code,
+                exit_code=None,
                 stdout=ran.stdout,
                 stderr=ran.stderr,
                 duration_s=duration,
-                infra_error=infra_error,
+                timed_out=True,
             )
-        finally:
-            self._cli(["rm", "--force", "--volumes", container], timeout=120)
+        if ran.returncode != 0 and self._lost(ran):
+            return _lost_result(ran.stderr.strip(), start)
+        infra: InfraErrorKind | None = None
+        detail = ""
+        if ran.returncode == 137 and self._oom_killed():
+            infra, detail = "resource_exhausted", "killed by the out-of-memory killer"
+        return ExecResult(
+            exit_code=ran.returncode,
+            stdout=ran.stdout,
+            stderr=ran.stderr,
+            duration_s=duration,
+            infra_error=infra,
+            infra_detail=detail,
+        )
 
-    def _collect(self, request: ExecRequest, container: str) -> None:
-        if request.out_dir is None or not request.collect:
+    def _oom_killed(self) -> bool:
+        state = self._cli(
+            ["inspect", "--format", "{{.State.OOMKilled}} {{.State.Running}}", self._container],
+            timeout=60,
+        )
+        if state.returncode != 0:
+            return True  # the container is gone: the memory limit took it down
+        return state.stdout.split()[:1] == ["true"]
+
+    def _check(self, result: CLIResult, what: str) -> None:
+        if result.returncode == 0:
             return
-        for rel in request.collect:
-            if rel.startswith("/") or ".." in Path(rel).parts:
-                logger.warning("ignoring unsafe collect path %r", rel)
-                continue
-            dst = request.out_dir / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            # Copy into a staging dir first: ``docker cp`` of a directory onto an existing
-            # directory nests it instead of merging.
-            with tempfile.TemporaryDirectory(prefix="envloom-collect-") as tmp:
-                staged = Path(tmp) / "x"
-                got = self._cli(
-                    ["cp", f"{container}:{CONTAINER_WORKDIR}/{rel}", str(staged)], timeout=600
-                )
-                if got.returncode != 0:
-                    continue  # missing outputs are the caller's to interpret
-                if staged.is_dir():
-                    shutil.copytree(staged, dst, dirs_exist_ok=True)
-                elif staged.exists():
-                    shutil.copy2(staged, dst)
+        kind: InfraErrorKind = "sandbox_lost" if self._lost(result) else "other"
+        raise SandboxInfraError(kind, f"{what} failed: {result.stderr.strip()[-1000:]}")
+
+    def put(self, local_path: Path, remote_path: str) -> None:
+        """Copy a file, or merge a directory's contents, into the container."""
+        target = remote_path if local_path.is_dir() else str(PurePosixPath(remote_path).parent)
+        self._check(
+            self._cli(["exec", self._container, "mkdir", "-p", target], timeout=120), "mkdir"
+        )
+        src = f"{local_path}/." if local_path.is_dir() else str(local_path)
+        self._check(
+            self._cli(["cp", src, f"{self._container}:{remote_path}"], timeout=900), "docker cp"
+        )
+
+    def get(self, remote_path: str, local_path: Path) -> bool:
+        """Copy a file or directory out of the container; ``False`` if it does not exist."""
+        probe = self._cli(["exec", self._container, "test", "-e", remote_path], timeout=60)
+        if probe.returncode != 0:
+            if self._lost(probe):
+                self._check(probe, "test")
+            return False
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        # Stage first: ``docker cp`` of a directory onto an existing directory nests it.
+        with tempfile.TemporaryDirectory(prefix="envloom-get-") as tmp:
+            staged = Path(tmp) / "x"
+            self._check(
+                self._cli(["cp", f"{self._container}:{remote_path}", str(staged)], timeout=900),
+                "docker cp",
+            )
+            if staged.is_dir():
+                shutil.copytree(staged, local_path, symlinks=True, dirs_exist_ok=True)
+            elif staged.exists():
+                shutil.copy2(staged, local_path)
+            else:
+                return False
+        return True
+
+    def stop(self) -> None:
+        """Remove the container (idempotent)."""
+        if not self._stopped:
+            self._stopped = True
+            self._cli(["rm", "--force", "--volumes", self._container], timeout=120)
+
+    def __enter__(self) -> Self:
+        """Return the session."""
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        """Stop the session."""
+        self.stop()
 
 
-def _parse_state(text: str) -> tuple[int | None, bool]:
-    parts = text.split()
-    if len(parts) != 2:
-        return None, False
-    try:
-        return int(parts[0]), parts[1] == "true"
-    except ValueError:
-        return None, False
-
-
-def _infra(kind: str, result: CLIResult, start: float) -> ExecResult:
+def _lost_result(detail: str, start: float) -> ExecResult:
     return ExecResult(
         exit_code=None,
-        stdout=result.stdout,
-        stderr=result.stderr,
+        stdout="",
+        stderr=detail,
         duration_s=time.monotonic() - start,
-        timed_out=result.timed_out,
-        infra_error=kind,
+        infra_error="sandbox_lost",
+        infra_detail=detail[-2000:],
     )
 
 

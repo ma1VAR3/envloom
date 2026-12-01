@@ -59,7 +59,7 @@ def main():
         write(0, [], [], True, "verifier_timeout")
         return
     if not junit.exists():
-        write(0, [], [], True, "no_junit")
+        write(0, [], [], True, "missing_output")
         return
     failed, seen = set(), set()
     for case in ET.parse(junit).getroot().iter("testcase"):
