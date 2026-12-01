@@ -1,6 +1,5 @@
 """Exit criteria and behavior of the testwrite family on minilib (UnsafeLocalSandbox)."""
 
-import importlib.util
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -98,12 +97,20 @@ def test_is_a_family(family: TestwriteFamily) -> None:
     )[0]
 
 
-def test_default_generator_is_resolved_lazily() -> None:
-    if importlib.util.find_spec("envloom.mutation.operators") is None:
-        with pytest.raises(EnvloomError, match="mutant generator"):
-            default_generator()
-    else:  # pragma: no cover - once the shared operators land
-        assert default_generator() is not None
+def test_default_generator_is_the_shared_libcst_generator() -> None:
+    from envloom.mutation.operators import LibcstMutantGenerator
+
+    assert isinstance(default_generator(), LibcstMutantGenerator)
+
+
+def test_build_assets_with_the_real_generator(tmp_path: Path) -> None:
+    ctx = minilib_context(
+        tmp_path, family="testwrite", family_config={"operators": ["cmp_swap", "off_by_one"]}
+    )
+    summary = TestwriteFamily().build_assets(minilib_profile(), ctx)
+    assert summary.units_validated > 0
+    units = ctx.catalog.list_units(family="testwrite", status="validated")
+    assert {u.features["op"] for u in units} <= {"cmp_swap", "off_by_one"}
 
 
 def test_build_assets_keeps_killed_mutants(
