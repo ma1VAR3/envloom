@@ -9,7 +9,6 @@ import pytest
 from envloom.config.models import ResourcesConfig
 from envloom.errors import ConfigError
 from envloom.storage import FsspecStorage, LocalStorage, WorkingSetCache
-from envloom.storage.fsspec_storage import _strip_userinfo
 from envloom.storage.factory import (
     fsspec_storage,
     is_local_location,
@@ -17,6 +16,7 @@ from envloom.storage.factory import (
     local_storage,
     s3_storage,
 )
+from envloom.storage.fsspec_storage import _strip_userinfo
 from envloom.storage.keys import check_prefix
 
 

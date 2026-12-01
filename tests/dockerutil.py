@@ -36,7 +36,17 @@ def service_container(
     if shutil.which("docker") is None:
         pytest.skip("docker CLI not available")
     name = f"envloom-test-{uuid.uuid4().hex[:10]}"
-    args = ["run", "-d", "--rm", "--name", name, "--label", "envloom-test", "-p", f"127.0.0.1::{port}"]
+    args = [
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        name,
+        "--label",
+        "envloom-test",
+        "-p",
+        f"127.0.0.1::{port}",
+    ]
     for key, value in sorted((env or {}).items()):
         args += ["-e", f"{key}={value}"]
     _docker(*args, image, *(command or []))

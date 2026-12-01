@@ -102,7 +102,7 @@ class WorkingSetCache:
         scratch.mkdir(parents=True, exist_ok=True)
         return Path(tempfile.mkdtemp(prefix=prefix, dir=scratch))
 
-    def get_or_create(self, key: str, fill: Callable[[Path], None]) -> Path:
+    def get_or_create(self, key: str, fill: Callable[[Path], object]) -> Path:
         """Return the entry for ``key``, calling ``fill(staging_dir)`` to create it on a miss.
 
         ``fill`` writes the tree into the (empty) directory it receives. The finished tree is
