@@ -61,11 +61,27 @@ class ForkInfo(Record):
 
 
 class EnvInfo(Record):
-    """Container environment of the repository."""
+    """Container environment of the repository.
+
+    Two images (``docs/03`` §2 step 3): the **env image** holds dependencies only and runs
+    onboarding's own test runs; the **repo base image** (``repo_image_*``) is ``FROM`` the env image
+    plus the clean renamed fork at ``/app`` with visible tests only. Task images and verifiers
+    start from the repo base image.
+    """
 
     base_image_digest: str
+    """Digest of the pinned Python base image the env image starts from."""
     dockerfile_sha256: str
+    """SHA-256 of the env image Dockerfile (``repos/<id>/env/Dockerfile``)."""
     network: Literal["none", "allowlist"] = "none"
+    env_image_tag: str | None = None
+    """Content-addressed tag of the env image (``envloom-<sha12>``)."""
+    repo_image_tag: str | None = None
+    """Content-addressed tag of the repo base image."""
+    repo_image_digest: str | None = None
+    """Image ID or registry digest of the repo base image on the machine that built it."""
+    repo_dockerfile_sha256: str | None = None
+    """SHA-256 of the repo base image Dockerfile (``repos/<id>/base/Dockerfile``)."""
 
 
 class TestInventory(Record):
@@ -168,3 +184,6 @@ class RepoProfile(VersionedRecord):
     holdout: bool = False
     timings: dict[str, float] = Field(default_factory=dict)
     tool_version: str
+    artifact_sha256: dict[str, str] = Field(default_factory=dict)
+    """SHA-256 of each onboarding artifact (``ONBOARDING_ARTIFACTS`` names); part of the repo
+    asset version (``envloom.onboarding.repo_asset_version``)."""

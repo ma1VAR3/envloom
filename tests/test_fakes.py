@@ -4,7 +4,7 @@ from pathlib import Path
 
 from envloom.catalog import Catalog
 from envloom.families.base import BuildContext, GateContext, MaterializeContext
-from envloom.schemas import CoverageMap, FunctionIndex
+from envloom.schemas import CoverageMap, DocPassage, FunctionIndex
 from envloom.storage import Storage
 from tests.fakes import MINILIB_REPO_ID, MemoryCatalog, MemoryStorage, minilib_context
 
@@ -30,6 +30,9 @@ def test_minilib_indices_are_valid(tmp_path: Path) -> None:
     slug = next(f for f in fi.functions if f.qualname == "slugify")
     covering = cov.tests_for_lines(slug.file, range(slug.line_start, slug.line_end + 1))
     assert "tests/test_textutil.py::test_slugify_basic" in covering
+    docs = ctx.repo_asset(MINILIB_REPO_ID, "docs_index").read_text().splitlines()
+    passages = [DocPassage.model_validate_json(line) for line in docs]
+    assert len(passages) == ctx.repo(MINILIB_REPO_ID).docs.passages
 
 
 def test_memory_storage_roundtrip(tmp_path: Path) -> None:

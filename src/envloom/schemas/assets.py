@@ -9,11 +9,13 @@ from typing import Final, Literal
 from pydantic import Field
 
 from envloom.schemas._base import Record, VersionedRecord
+from envloom.schemas.repo import DocSource
 
 __all__ = [
     "ONBOARDING_ARTIFACTS",
     "ArtifactName",
     "CoverageMap",
+    "DocPassage",
     "FunctionIndex",
     "FunctionRecord",
 ]
@@ -82,3 +84,29 @@ class CoverageMap(VersionedRecord):
         by_line = self.files.get(file, {})
         idx = {i for ln in lines for i in by_line.get(str(ln), [])}
         return sorted(self.tests[i] for i in idx)
+
+
+class DocPassage(Record):
+    """One documentation passage: a line of ``docs_index.jsonl`` (``docs/03`` §2 step 7).
+
+    Offsets are character offsets into the file's UTF-8 text (``end`` exclusive), so
+    ``text == file_text[start:end]`` for prose passages. For docstrings, ``text`` is the cleaned
+    docstring and the offsets span the string literal.
+    """
+
+    passage_id: str = Field(pattern=r"^d-[0-9a-f]{12}$")
+    """Stable ID derived from ``(path, start, text)``."""
+    source: DocSource
+    path: str
+    """Path relative to the repository root, POSIX style."""
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    line_start: int = Field(ge=1)
+    line_end: int = Field(ge=1)
+    heading: str | None = None
+    """Nearest enclosing section heading of prose passages."""
+    symbol: str | None = None
+    """Qualified name a docstring belongs to (module docstrings: the module path)."""
+    text: str
+    grounding: bool = True
+    """Whether the passage may ground hidden-only units (false for changelogs, D-17)."""

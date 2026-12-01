@@ -4,7 +4,7 @@ from typing import Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
 
-from envloom.schemas._base import Record, RewardMode, VersionedRecord
+from envloom.schemas._base import InfraErrorKind, Record, RewardMode, VersionedRecord
 
 __all__ = ["Regressions", "UnitOutcome", "VerifierOutput", "VerifierUnitResult"]
 
@@ -39,7 +39,7 @@ class VerifierOutput(VersionedRecord):
     units: list[VerifierUnitResult]
     regressions: Regressions = Field(default_factory=Regressions)
     infra_error: bool = False
-    infra_error_kind: str | None = None
+    infra_error_kind: InfraErrorKind | None = None
     signals: dict[str, JsonValue] = Field(default_factory=dict)
     timings: dict[str, float] = Field(default_factory=dict)
 

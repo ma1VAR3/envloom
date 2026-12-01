@@ -66,6 +66,20 @@
     "infra_error_kind": {
       "anyOf": [
         {
+          "enum": [
+            "image_build",
+            "image_pull",
+            "sandbox_start",
+            "sandbox_lost",
+            "agent_timeout",
+            "verifier_timeout",
+            "verifier_crash",
+            "missing_output",
+            "resource_exhausted",
+            "network",
+            "provider_error",
+            "other"
+          ],
           "type": "string"
         },
         {

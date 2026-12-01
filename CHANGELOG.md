@@ -75,6 +75,23 @@ All notable user-visible changes are documented here. The format follows
   gates. Both families register through the `envloom.families` entry points.
 - Tasks of both families ship as a thin overlay (`environment/overlay.json` plus whole replacement
   files) on top of the repository base image instead of a full copy of the repository.
+- `HarborSandbox` (backend kind `harbor`): content-addressed image builds, registry pulls and
+  isolated sessions on local Docker (copy-in, no network by default, CPU/memory/pids limits, timeouts).
+- Sandbox lifecycle API: `SandboxBackend.start(SandboxSpec) -> SandboxSession` (`exec`, `put`, `get`,
+  `stop`), `SandboxBackend.pull(ref)`, `ImageRef.registry_ref`, and the `check_network_isolation`
+  self-test every backend must pass.
+- Fixed `InfraErrorKind` vocabulary for `infra_error_kind` in rollout results, `units.json` and sandbox
+  results.
+- `HarborRunner`: runs Harbor 0.27.0 (`oracle`, `nop`, or a target profile's agent and model) on a task
+  and returns rollout results.
+- Repository onboarding (`envloom.onboarding.onboard_repo`): git/local/archive/PyPI/curated sources,
+  license detection, fork renaming, offline environment and repo base images, flaky detection,
+  per-test coverage map, function and docs indices (`DocPassage`), seeded visible/hidden split,
+  feasibility scoring and reports; resumable and deterministic. `repo_asset_version(profile)`,
+  `ensure_repo_image`, `strip_hidden_tests`.
+- Curated registry of 10 pinned public Python repositories (`list_curated`, `get_curated`,
+  `curated:<name>` refs).
+- `RepoProfile.artifact_sha256` and image fields on `RepoProfile.env`.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).

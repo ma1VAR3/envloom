@@ -47,9 +47,9 @@ Flaky tests (excluded from gating and verification):
 
 | Field | Value |
 |---|---|
-| Doc passages | 3 |
-| Doc sources | markdown |
-| API doc coverage | 90.0% |
+| Doc passages | 18 |
+| Doc sources | docstrings, markdown, readme |
+| API doc coverage | 100.0% |
 | Functions (public) | 11 (11) |
 | Lines of code | 120 |
 | Files / modules | 4 / 4 |
