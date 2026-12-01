@@ -132,7 +132,7 @@ envloom/
 | Containers | Docker via Harbor; Harbor backends for cloud sandboxes | [D-03](00-vision-and-decisions.md#d-03) |
 | Numerics | numpy, scipy (optimization, sparse) | Difficulty model inference without heavy deps |
 | HTTP server | FastAPI + uvicorn (optional extra) | Typed endpoints from pydantic models |
-| LLM clients | Official provider SDKs behind our `llm` interface (Anthropic SDK for Claude; OpenAI-compatible client for open-model providers) | Tiered usage + record/replay |
+| LLM clients | `httpx` speaking OpenAI-compatible chat completions (OpenRouter default, vLLM, gateways) and the Anthropic Messages API, behind our `llm` interface | Tiered usage + record/replay; no vendor SDKs; tests inject a mock transport |
 | Logging/metrics | stdlib logging; optional W&B / MLflow sinks | Labs already use these |
 
 Optional extras: `envloom[s3]`, `envloom[postgres]`, `envloom[otel]`, `envloom[http]`, `envloom[skyrl]`, `envloom[verifiers]`, `envloom[openenv]`, `envloom[trl]`,

@@ -8,5 +8,16 @@ from envloom.jobs.base import (
     JobReporter,
     JobStatus,
 )
+from envloom.jobs.inprocess import InProcessExecutor, InProcessJobHandle, make_job_id
 
-__all__ = ["JobExecutor", "JobFn", "JobHandle", "JobProgress", "JobReporter", "JobStatus"]
+__all__ = [
+    "InProcessExecutor",
+    "InProcessJobHandle",
+    "JobExecutor",
+    "JobFn",
+    "JobHandle",
+    "JobProgress",
+    "JobReporter",
+    "JobStatus",
+    "make_job_id",
+]

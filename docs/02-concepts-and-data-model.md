@@ -201,6 +201,10 @@ types:
   exploration_adjusted {old_weights, new_weights, reason}
   snapshot {seq, path}
   note {text}
+  job_progress {job_id, name, status, done, total, message}            # docs/17 §2.3
+  gate_result {variant_id?, task_id?, family?, result: GateResult}      # docs/11 §1
+  llm_cost {provider, model, family?, role, tier, cache_key, from_cache,
+            input_tokens, output_tokens, cache_read_tokens, cost_usd, total_cost_usd, budget_usd}  # docs/10 §3
 ```
 Event logs MUST be sufficient to reproduce every teacher decision given the same config and seed
 ([09](09-reproducibility-and-caching.md)).
@@ -218,5 +222,7 @@ parameters), `graph.json` (variant graph), `reports/`, `datacard.md`, `LICENSES/
 
 `repos`, `units`, `variants`, `tasks`, `gate_results`, `sessions`, `observations` (denormalized rollout outcomes
 for fast model fitting: session, policy_version, task_id, unit_id, outcome), `exports`, `export_members`,
-`reviews`, `llm_calls` (index into cache). The catalog is an **index**; source-of-truth files on disk
+`reviews`, `llm_calls` (index into cache). Phase 1 ships `repos`, `units`, `tasks`, `rollouts` and
+`observations` (migration `0001`); the others arrive with the streams that need them, each as a new Alembic
+revision. The catalog is an **index**; source-of-truth files on disk
 (profiles, units.jsonl, events.jsonl) MUST be sufficient to rebuild it (`envloom catalog rebuild`).

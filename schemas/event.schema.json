@@ -153,6 +153,144 @@
       "title": "ExplorationAdjustedPayload",
       "type": "object"
     },
+    "GateResult": {
+      "additionalProperties": false,
+      "description": "Outcome of one validation gate on one task.",
+      "properties": {
+        "details_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Details Ref"
+        },
+        "duration_s": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "passed"
+      ],
+      "title": "GateResult",
+      "type": "object"
+    },
+    "GateResultEvent": {
+      "additionalProperties": false,
+      "description": "A validation gate finished on a task or candidate unit.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/GateResultPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "gate_result",
+          "default": "gate_result",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "GateResultEvent",
+      "type": "object"
+    },
+    "GateResultPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``gate_result`` (``docs/11`` \u00a71).",
+      "properties": {
+        "family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Family"
+        },
+        "result": {
+          "$ref": "#/$defs/GateResult"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Id"
+        },
+        "variant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Id"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "GateResultPayload",
+      "type": "object"
+    },
     "HoldoutProbeRequestedEvent": {
       "additionalProperties": false,
       "description": "The teacher requested eval-only probes on held-out repos (``docs/07`` \u00a75).",
@@ -221,7 +359,267 @@
       "title": "HoldoutProbeRequestedPayload",
       "type": "object"
     },
+    "JobProgressEvent": {
+      "additionalProperties": false,
+      "description": "A job changed status or reported progress.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/JobProgressPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "job_progress",
+          "default": "job_progress",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "JobProgressEvent",
+      "type": "object"
+    },
+    "JobProgressPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``job_progress`` (``docs/17`` \u00a72.3): a status change or progress report.",
+      "properties": {
+        "done": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Done",
+          "type": "integer"
+        },
+        "job_id": {
+          "title": "Job Id",
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "title": "Message",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
+        }
+      },
+      "required": [
+        "job_id",
+        "name",
+        "status"
+      ],
+      "title": "JobProgressPayload",
+      "type": "object"
+    },
     "JsonValue": {},
+    "LLMCostEvent": {
+      "additionalProperties": false,
+      "description": "An LLM call was made or served from the record/replay cache.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/LLMCostPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "llm_cost",
+          "default": "llm_cost",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "LLMCostEvent",
+      "type": "object"
+    },
+    "LLMCostPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``llm_cost`` (``docs/10`` \u00a73): one LLM call and the running total.",
+      "properties": {
+        "budget_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Budget Usd"
+        },
+        "cache_key": {
+          "title": "Cache Key",
+          "type": "string"
+        },
+        "cache_read_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Cache Read Tokens",
+          "type": "integer"
+        },
+        "cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Usd"
+        },
+        "family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Family"
+        },
+        "from_cache": {
+          "title": "From Cache",
+          "type": "boolean"
+        },
+        "input_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "output_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "tier": {
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Tier",
+          "type": "integer"
+        },
+        "total_cost_usd": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Total Cost Usd",
+          "type": "number"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "role",
+        "tier",
+        "cache_key",
+        "from_cache"
+      ],
+      "title": "LLMCostPayload",
+      "type": "object"
+    },
     "MaterializeFailedEvent": {
       "additionalProperties": false,
       "description": "A variant spec could not be materialized or failed gates.",
@@ -1144,7 +1542,10 @@
   "discriminator": {
     "mapping": {
       "exploration_adjusted": "#/$defs/ExplorationAdjustedEvent",
+      "gate_result": "#/$defs/GateResultEvent",
       "holdout_probe_requested": "#/$defs/HoldoutProbeRequestedEvent",
+      "job_progress": "#/$defs/JobProgressEvent",
+      "llm_cost": "#/$defs/LLMCostEvent",
       "materialize_failed": "#/$defs/MaterializeFailedEvent",
       "materialized": "#/$defs/MaterializedEvent",
       "model_updated": "#/$defs/ModelUpdatedEvent",
@@ -1190,6 +1591,15 @@
     },
     {
       "$ref": "#/$defs/NoteEvent"
+    },
+    {
+      "$ref": "#/$defs/JobProgressEvent"
+    },
+    {
+      "$ref": "#/$defs/GateResultEvent"
+    },
+    {
+      "$ref": "#/$defs/LLMCostEvent"
     }
   ]
 }
