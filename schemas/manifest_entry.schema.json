@@ -1,0 +1,159 @@
+{
+  "$defs": {
+    "DifficultyEstimate": {
+      "additionalProperties": false,
+      "description": "Predicted pass rate of a task for one profile or policy version.",
+      "properties": {
+        "n_obs": {
+          "minimum": 0,
+          "title": "N Obs",
+          "type": "integer"
+        },
+        "p_ci90": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            }
+          ],
+          "title": "P Ci90",
+          "type": "array"
+        },
+        "p_mean": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "P Mean",
+          "type": "number"
+        }
+      },
+      "required": [
+        "p_mean",
+        "p_ci90",
+        "n_obs"
+      ],
+      "title": "DifficultyEstimate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One line of a packet's ``manifest.jsonl``.",
+  "properties": {
+    "cluster_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cluster Id"
+    },
+    "difficulty": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DifficultyEstimate"
+      },
+      "title": "Difficulty",
+      "type": "object"
+    },
+    "family": {
+      "title": "Family",
+      "type": "string"
+    },
+    "knobs": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "boolean"
+          }
+        ]
+      },
+      "title": "Knobs",
+      "type": "object"
+    },
+    "license_spdx": {
+      "title": "License Spdx",
+      "type": "string"
+    },
+    "repo_id": {
+      "title": "Repo Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "siblings": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Siblings",
+      "type": "object"
+    },
+    "split": {
+      "enum": [
+        "train",
+        "val",
+        "test"
+      ],
+      "title": "Split",
+      "type": "string"
+    },
+    "tags": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "object"
+    },
+    "task_id": {
+      "title": "Task Id",
+      "type": "string"
+    },
+    "unit_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unit Ids",
+      "type": "array"
+    },
+    "variant_id": {
+      "title": "Variant Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task_id",
+    "variant_id",
+    "repo_id",
+    "family",
+    "unit_ids",
+    "split",
+    "license_spdx"
+  ],
+  "title": "ManifestEntry",
+  "type": "object"
+}

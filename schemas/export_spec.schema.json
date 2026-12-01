@@ -1,0 +1,252 @@
+{
+  "$defs": {
+    "DifficultyFilter": {
+      "additionalProperties": false,
+      "description": "Keep tasks whose predicted pass rate for ``profile`` falls in ``p_band``.",
+      "properties": {
+        "min_obs": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Min Obs",
+          "type": "integer"
+        },
+        "p_band": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            }
+          ],
+          "title": "P Band",
+          "type": "array"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "p_band"
+      ],
+      "title": "DifficultyFilter",
+      "type": "object"
+    },
+    "ExportInclude": {
+      "additionalProperties": false,
+      "description": "Optional packet contents.",
+      "properties": {
+        "model_snapshot": {
+          "default": true,
+          "title": "Model Snapshot",
+          "type": "boolean"
+        },
+        "sampler_state": {
+          "default": true,
+          "title": "Sampler State",
+          "type": "boolean"
+        },
+        "trajectories": {
+          "default": false,
+          "title": "Trajectories",
+          "type": "boolean"
+        }
+      },
+      "title": "ExportInclude",
+      "type": "object"
+    },
+    "ExportQuotas": {
+      "additionalProperties": false,
+      "description": "Limits on how many tasks come from each repo or family.",
+      "properties": {
+        "per_family": {
+          "additionalProperties": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "title": "Per Family",
+          "type": "object"
+        },
+        "per_repo_max": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Per Repo Max"
+        }
+      },
+      "title": "ExportQuotas",
+      "type": "object"
+    },
+    "ExportSelect": {
+      "additionalProperties": false,
+      "description": "Which tasks are eligible.",
+      "properties": {
+        "difficulty": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DifficultyFilter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "families": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Families",
+          "type": "array"
+        },
+        "repos": {
+          "$ref": "#/$defs/IncludeExclude"
+        },
+        "status": {
+          "default": "valid",
+          "enum": [
+            "valid",
+            "invalid",
+            "retired",
+            "any"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tasks": {
+          "$ref": "#/$defs/IncludeExclude"
+        }
+      },
+      "title": "ExportSelect",
+      "type": "object"
+    },
+    "ExportSplits": {
+      "additionalProperties": false,
+      "description": "How tasks are assigned to train/val/test.",
+      "properties": {
+        "by": {
+          "default": "repo",
+          "enum": [
+            "repo",
+            "task"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "holdout_repos_to": {
+          "default": "test",
+          "enum": [
+            "test",
+            "val",
+            "exclude"
+          ],
+          "title": "Holdout Repos To",
+          "type": "string"
+        },
+        "test": {
+          "default": 0.2,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Test",
+          "type": "number"
+        },
+        "val": {
+          "default": 0.1,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Val",
+          "type": "number"
+        }
+      },
+      "title": "ExportSplits",
+      "type": "object"
+    },
+    "IncludeExclude": {
+      "additionalProperties": false,
+      "description": "Explicit include/exclude lists; empty ``include`` means \"all\".",
+      "properties": {
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "include": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Include",
+          "type": "array"
+        }
+      },
+      "title": "IncludeExclude",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "An export spec file: filters, quotas, splits and seed, producing a lockfile and packet.",
+  "properties": {
+    "formats": {
+      "items": {
+        "enum": [
+          "harbor_dir",
+          "hf_dataset"
+        ],
+        "type": "string"
+      },
+      "title": "Formats",
+      "type": "array"
+    },
+    "include": {
+      "$ref": "#/$defs/ExportInclude"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "quotas": {
+      "$ref": "#/$defs/ExportQuotas"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "seed": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Seed",
+      "type": "integer"
+    },
+    "select": {
+      "$ref": "#/$defs/ExportSelect"
+    },
+    "splits": {
+      "$ref": "#/$defs/ExportSplits"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "ExportSpec",
+  "type": "object"
+}

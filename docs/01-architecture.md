@@ -70,12 +70,17 @@ envloom/
   pyproject.toml
   src/envloom/
     __init__.py            # public API re-exports
+    errors.py              # EnvloomError hierarchy
+    ids.py                 # canonical JSON, content hashes, ID constructors (02 §2)
+    seeding.py             # derived seeds / RNGs (09 §2)
+    schemas/               # pydantic models of every persisted/API object (02 §4); JSON Schemas -> /schemas
     config/                # pydantic config models + YAML loading + presets/
     workspace/             # layout, catalog (sqlite), locks, content store
     onboarding/            # fetch, license, env build, tests, flaky, coverage, docs index, fn index, rename
     families/
-      base.py              # Family protocol, Unit, VariantSpec, composition rules
-      registry.py
+      base.py              # Family protocol, contexts, Gate, CompositionRule, RewardDistribution
+      composition.py       # built-in composition rules (all, fraction, k_of_n, opaque)
+      registry.py          # registration + `envloom.families` entry-point discovery
       bugfix/              # v1 family (assets, mutators, naturalize, grounding, materialize, verifier template)
       detect/              # test-only second family (reuses bugfix units)
       imported/            # opaque Harbor tasks as single-unit family
@@ -92,6 +97,7 @@ envloom/
     sim/                   # simulated students, replay
     cli/                   # typer app
   tests/
+  schemas/                 # generated JSON Schemas (`envloom schemas export`), kept in sync by a test
   docs/                    # this spec
 ```
 

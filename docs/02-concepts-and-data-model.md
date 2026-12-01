@@ -77,6 +77,12 @@ ws/
 
 ## 4. Schemas
 
+> Implemented as pydantic models in [`src/envloom/schemas/`](../src/envloom/schemas/) (JSON Schemas generated into
+> `/schemas`). The code is normative for exact types and validators; this section explains intent. If they
+> disagree, fix one of them in the same PR. Field additions made during Phase 0: `RepoProfile.name`,
+> `PolicyAdvanced.parent_version`, `ProposalPayload.policy_version`, `MaterializeFailed.reason`,
+> `VerifierOutput.signals`; `TestSplit` stores file references (`visible_file`, `hidden_file`) rather than inline lists.
+
 ### 4.1 RepoProfile
 ```
 RepoProfile:

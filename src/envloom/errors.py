@@ -1,0 +1,38 @@
+"""Exception hierarchy for envloom.
+
+Every error raised deliberately by envloom derives from :class:`EnvloomError`, so callers can
+catch the whole family with one ``except`` clause. Messages should say what went wrong *and* what
+to do about it.
+"""
+
+
+class EnvloomError(Exception):
+    """Base class for all envloom errors."""
+
+
+class ConfigError(EnvloomError):
+    """A configuration file or value is invalid."""
+
+
+class WorkspaceError(EnvloomError):
+    """A workspace is missing, corrupted, locked, or used incorrectly."""
+
+
+class FamilyNotFoundError(EnvloomError):
+    """A task family name is not registered."""
+
+
+class DuplicateFamilyError(EnvloomError):
+    """A task family with the same name is already registered."""
+
+
+class BudgetExceededError(EnvloomError):
+    """An operation would exceed a configured cost budget."""
+
+
+class ReplayMissError(EnvloomError):
+    """An LLM call was not found in the record/replay cache while running in ``replay`` mode."""
+
+
+class SchemaVersionError(EnvloomError):
+    """A persisted object has a schema version this envloom version cannot read."""

@@ -20,8 +20,8 @@ planted bugs). **Task families** compose units plus **knobs** into variants. A u
 (IRT, one ability per checkpoint) learns from the trainer's rollouts. A **teacher** (Bayesian bandit) proposes
 tasks. Trainers integrate through `TaskSource` + `report()`.
 
-**Current phase:** Phase 0, specification and interface stubs ([roadmap](docs/14-roadmap.md)). Only scaffolding
-exists in `src/`.
+**Current phase:** Phase 0, specification and interface stubs ([roadmap](docs/14-roadmap.md)). `src/` holds
+the data models, config, ID/seed utilities and Protocol stubs; no pipeline logic yet.
 
 ## 2. Repository map
 
@@ -36,9 +36,13 @@ docs/                     ← the specification (source of truth for design)
   README.md               ← spec index + one-paragraph summary (MANDATORY)
   00-…16-*.md             ← detailed specs (read as needed, see §3)
   spikes/                 ← short investigation notes (Phase 0 spikes S1–S3)
-src/envloom/              ← the package (src layout)
-  __init__.py, cli.py, __main__.py, py.typed
-  …subpackages per docs/01-architecture.md §4 as phases land
+src/envloom/              ← the package (src layout); layout in docs/01-architecture.md §4
+  errors.py, ids.py, seeding.py   ← exceptions, content IDs, derived RNGs (use these, don't reinvent)
+  schemas/                ← pydantic models of every persisted/API object (docs/02 §4)
+  config/                 ← config models + YAML layering (docs/12)
+  families/               ← Family protocol, composition rules, registry; concrete families in subpackages
+  difficulty/ teacher/ session/ workspace/ llm/ runner/   ← Protocol stubs, implemented phase by phase
+schemas/                  ← generated JSON Schemas; regenerate with `uv run envloom schemas export`
 tests/                    ← pytest; mirrors src/envloom/ structure
 .github/                  ← CI, release, templates, CODEOWNERS, dependabot
 archive/                  ← prior take-home project. LOCAL ONLY, git-ignored, READ-ONLY reference

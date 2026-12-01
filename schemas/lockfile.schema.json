@@ -1,0 +1,57 @@
+{
+  "$defs": {
+    "LockEntry": {
+      "additionalProperties": false,
+      "description": "A task pinned by an export lockfile.",
+      "properties": {
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "sha256"
+      ],
+      "title": "LockEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Exact task membership of a packet; its hash names the packet (D-13, D-22).",
+  "properties": {
+    "export_name": {
+      "title": "Export Name",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "spec_sha256": {
+      "title": "Spec Sha256",
+      "type": "string"
+    },
+    "tasks": {
+      "items": {
+        "$ref": "#/$defs/LockEntry"
+      },
+      "title": "Tasks",
+      "type": "array"
+    }
+  },
+  "required": [
+    "export_name",
+    "spec_sha256",
+    "tasks"
+  ],
+  "title": "Lockfile",
+  "type": "object"
+}

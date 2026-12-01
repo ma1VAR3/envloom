@@ -1,0 +1,233 @@
+{
+  "$defs": {
+    "RolloutUnit": {
+      "additionalProperties": false,
+      "description": "Outcome of one unit in one rollout (copied from ``units.json``).",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "solved",
+            "unsolved",
+            "error"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "unit_id": {
+          "title": "Unit Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "outcome"
+      ],
+      "title": "RolloutUnit",
+      "type": "object"
+    },
+    "Usage": {
+      "additionalProperties": false,
+      "description": "Optional resource usage of a rollout; used for cost reports and the cost model.",
+      "properties": {
+        "cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Usd"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Steps"
+        },
+        "wall_s": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wall S"
+        }
+      },
+      "title": "Usage",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What ``Session.report()`` receives for one rollout.\n\n``policy_version`` is the model state that *produced* the rollout, which may lag the session's\ncurrent version under asynchronous training (D-19).",
+  "properties": {
+    "group_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Group Id"
+    },
+    "infra_error": {
+      "default": false,
+      "title": "Infra Error",
+      "type": "boolean"
+    },
+    "infra_error_kind": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Infra Error Kind"
+    },
+    "is_eval_only": {
+      "default": false,
+      "title": "Is Eval Only",
+      "type": "boolean"
+    },
+    "policy_version": {
+      "minLength": 1,
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "regressions": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Regressions",
+      "type": "integer"
+    },
+    "reward": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reward"
+    },
+    "rollout_id": {
+      "minLength": 1,
+      "title": "Rollout Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "task_id": {
+      "pattern": "^t-[0-9a-f]{16}$",
+      "title": "Task Id",
+      "type": "string"
+    },
+    "timestamp": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Timestamp"
+    },
+    "trajectory_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Trajectory Ref"
+    },
+    "units": {
+      "items": {
+        "$ref": "#/$defs/RolloutUnit"
+      },
+      "title": "Units",
+      "type": "array"
+    },
+    "usage": {
+      "$ref": "#/$defs/Usage"
+    },
+    "worker_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Worker Id"
+    }
+  },
+  "required": [
+    "task_id",
+    "policy_version",
+    "rollout_id"
+  ],
+  "title": "RolloutResult",
+  "type": "object"
+}
