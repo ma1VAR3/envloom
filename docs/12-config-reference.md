@@ -55,7 +55,7 @@ llm:                                        # see 10-llm-usage-tiers.md
   cache: {mode: record}
   budget_usd: 10
   providers: {...}
-  defaults: {provider: anthropic, model: claude-haiku-5-5}
+  defaults: {provider: openrouter, model: anthropic/claude-haiku-5.5}
 
 families:
   bugfix:

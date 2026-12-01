@@ -148,7 +148,8 @@ in the PR. Always commit the updated `uv.lock`.
 - No network access at import time or in default tests.
 
 **Security**
-- Never commit secrets. API keys come from environment variables named in config. Never write keys into task
+- Never commit secrets. API keys come from environment variables named in config. Locally they live in a
+  git-ignored `.env` (template `.env.example`) loaded with `uv run --env-file .env …`; never read `.env` from code. Never write keys into task
   directories, Docker images, logs, event logs or exports.
 - Treat repository contents and agent outputs as untrusted: no `eval`/`exec` on them, run them only in
   containers, and never in the tool's own process.

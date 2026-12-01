@@ -99,8 +99,8 @@ class LLMProviderConfig(Record):
 class LLMDefaults(Record):
     """Default model for LLM roles that do not name one."""
 
-    provider: str = "anthropic"
-    model: str = "claude-haiku-5-5"
+    provider: str = "openrouter"
+    model: str = "anthropic/claude-haiku-5.5"
     max_tokens: int = Field(default=4096, ge=1)
 
 
@@ -110,12 +110,21 @@ class LLMCacheConfig(Record):
     mode: Literal["record", "replay", "refresh"] = "record"
 
 
+def _default_llm_providers() -> dict[str, LLMProviderConfig]:
+    # OpenRouter is the default so one key covers Claude and open models (spike S3); a direct
+    # Anthropic provider stays available for users who prefer it.
+    return {
+        "openrouter": LLMProviderConfig(
+            api_key_env="OPENROUTER_API_KEY", base_url="https://openrouter.ai/api/v1"
+        ),
+        "anthropic": LLMProviderConfig(api_key_env="ANTHROPIC_API_KEY"),
+    }
+
+
 class LLMConfig(Record):
     """LLM usage settings (``docs/10``)."""
 
-    providers: dict[str, LLMProviderConfig] = Field(
-        default_factory=lambda: {"anthropic": LLMProviderConfig(api_key_env="ANTHROPIC_API_KEY")}
-    )
+    providers: dict[str, LLMProviderConfig] = Field(default_factory=_default_llm_providers)
     defaults: LLMDefaults = Field(default_factory=LLMDefaults)
     cache: LLMCacheConfig = Field(default_factory=LLMCacheConfig)
     budget_usd: float = Field(default=10.0, ge=0.0)
