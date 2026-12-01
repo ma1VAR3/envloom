@@ -66,6 +66,10 @@ postgres = [
     "psycopg[binary]>=3.2",
 ]
 
+[project.entry-points."envloom.families"]
+reconstruct = "envloom.families.reconstruct:ReconstructFamily"
+testwrite = "envloom.families.testwrite:TestwriteFamily"
+
 [dependency-groups]
 dev = [
     "mypy>=1.11",

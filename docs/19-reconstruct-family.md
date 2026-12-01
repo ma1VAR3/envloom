@@ -44,6 +44,18 @@ current policy.
   `fraction` = share solved).
 - **Oracle:** the original bodies (`reward 1`). **Nop:** stubs left in place (`reward 0`, all units unsolved).
 
+**Task layout [DEFAULT, Phase 1].** Tasks do not copy the repository. `environment/Dockerfile` starts
+`FROM` the repository base image (the clean fork at `/app`, visible tests only, no `.git`, no bytecode)
+and applies a thin overlay: `environment/overlay.json` (`{schema_version, base_image,
+repo_asset_version, repo_root: "/app", files: [{path, sha256, mode}], delete: [paths]}`, sorted) plus
+`environment/overlay/<path>` holding **whole replacement files** (never diffs, which would reveal the
+original bodies). For `reconstruct` the overlay holds the stubbed modules and the test files with
+withheld tests removed. The verifier image starts from the same base image **and applies the same
+overlay**: Harbor skips an artifact that no longer exists, so an agent that deletes the package is graded
+against the stubs, not the pristine originals. The verifier bundle (`tests/`) adds pristine copies of every
+test file (hidden ones included, `tests/suite/`) and the original unit modules (`tests/originals/`, for
+the AST check); the oracle (`solution/files/`) holds the original modules.
+
 ## 4. Composition and gates
 
 Composition rule `all` (binary) or `fraction`. Gates in addition to the common ones: per-unit observability within
@@ -58,7 +70,45 @@ For popular public repos a model may reproduce bodies from pretraining memory. F
 probe: pass rate on public versus private or less popular repos at equal predicted difficulty. For private repos
 this concern mostly disappears, which is exactly the specialization setting.
 
-## 6. Later [LATER]
+## 6. Phase 1 implementation choices [DEFAULT]
+
+Recorded while implementing v0.1; each may be refined.
+
+- **Units.** A candidate needs at least `constraints.min_body_statements` (default 3) statements in
+  the function index, and is excluded if it is test code, nested, a dunder (unless `include_dunders`),
+  a property/abstract/overload, pure delegation (single call or `return <call|name|attribute>`), or
+  in a file whose first lines say `@generated`, `DO NOT EDIT` or `auto-generated`. The killing set is
+  found in one sandbox batch: the covering tests (coverage map) are run once on the clean fork and
+  once per candidate with the body replaced by `raise NotImplementedError`. Tests that already fail
+  on the clean fork are ignored. Unit ID payload: file, qualname and the whitespace-normalized
+  function source. Exclusivity key: `<file>::<qualname>`.
+- **`n` is the spec's unit count**, not a knob value; knobs are `keep_docstring` (default true),
+  `keep_tests_visible` (default `partial`), `stub_style` (default `raise`) and `hint_level` (default 1).
+- **Visible tests.** The onboarding hidden split never ships to agents (otherwise reconstruct
+  tasks would leak bugfix's hidden tests). `all` ships every visible killing test, `none` none,
+  `partial` withholds a seeded half of the visible killing tests (`rng("materialize", variant_id,
+  "partial_tests")`). Withholding is per test function (all parametrizations).
+- **Instruction.** Always states how many functions were removed. Hint level 1 lists them; level 2
+  also lists the *shipped* killing tests (hidden test names are never revealed).
+- **Graded tests.** Per unit, the verifier grades the killing tests that no other unit of the variant
+  shares (all of them if none is exclusive), so one unsolved unit does not mark its neighbours unsolved.
+  A unit also counts as solved if its function is AST-identical (docstring ignored) to the original.
+  Regressions are failing suite tests not in the full killing set of an unsolved unit.
+- **Verifier hardening.** The pristine repository `conftest.py` files are kept (repos rely on their
+  fixtures), so there is no `--noconftest`. Instead `conftest.py`, `sitecustomize.py`,
+  `usercustomize.py`, `.pth` and compiled files are scrubbed from the artifacts. pytest runs as
+  `python -B -s -m pytest -p no:cacheprovider -o pythonpath=". <source roots>"` with a clean
+  environment (`PYTHONHASHSEED=0`, no inherited `PYTHON*` variables). `-I` is not used for the pytest
+  subprocess because it ignores `PYTHONDONTWRITEBYTECODE` and `PYTHONHASHSEED`; stale bytecode then
+  hides same-size code changes. `--timeout` is passed when `pytest-timeout` is installed in the image.
+  Verifier crashes report `infra_error_kind: "verifier_crash"`.
+- **Gates** run the verifier through the sandbox: oracle (reward 1, all solved, no regressions), nop
+  (reward 0, all unsolved), determinism (nop and oracle twice each, `units.json` equal without
+  `timings`), observability (oracle with every other unit re-stubbed must solve the unit), and leak
+  scan (no unit ID or whitespace-normalized original body in the emulated agent `/app`, `environment/`
+  or the instruction; no `.git`, `__pycache__` or `.pyc`).
+
+## 7. Later [LATER]
 
 Class- or module-level reconstruction; reconstruction from docs only (no tests visible, no call sites); API
 migration tasks (rewrite call sites to a new internal API).
