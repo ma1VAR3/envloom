@@ -17,8 +17,8 @@ from envloom.families.base import Family
 from envloom.families.reconstruct import ReconstructFamily
 from envloom.families.testwrite import TestwriteFamily
 from envloom.schemas.variant import VariantSpec
-from tests.families.testwrite.fakegen import FakeMutantGenerator
 from tests.fakes import MINILIB_REPO_ID, FixtureContext, minilib_context, minilib_profile
+from tests.families.testwrite.fakegen import FakeMutantGenerator
 
 pytestmark = pytest.mark.docker
 
