@@ -12,9 +12,13 @@ from pydantic import Field, JsonValue, model_validator
 from envloom.schemas._base import Probability, Record
 
 __all__ = [
+    "BackendRef",
+    "BackendsConfig",
+    "CatalogBackendConfig",
     "DifficultyConfig",
     "EnvloomConfig",
     "ExportConfig",
+    "Goal",
     "HarborConfig",
     "LLMCacheConfig",
     "LLMConfig",
@@ -30,18 +34,65 @@ __all__ = [
 ]
 
 
+Goal = Literal["bug_fixing", "test_writing", "codebase_specialization", "general"]
+"""User goal that drives the default family mix (``docs/17`` §4, D-32)."""
+
+
 class ResourcesConfig(Record):
-    """Local resource limits."""
+    """Local resource limits and the local working set (``docs/17`` §2.1)."""
 
     max_parallel_containers: int = Field(default=8, ge=1)
     max_parallel_cpu_jobs: int = Field(default=8, ge=1)
-    docker_backend: str = "local"
+    local_cache_dir: str = "~/.cache/envloom"
+    local_cache_max_gb: float = Field(default=50.0, gt=0)
+
+
+class BackendRef(Record):
+    """A pluggable backend: an entry-point name or import path plus its options (``docs/17`` §2)."""
+
+    kind: str = Field(min_length=1)
+    options: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class CatalogBackendConfig(Record):
+    """Catalog location as a SQLAlchemy URL; ``{workspace}`` expands to the workspace (D-26)."""
+
+    url: str = "sqlite:///{workspace}/catalog.sqlite"
+
+
+def _default_storage() -> BackendRef:
+    return BackendRef(kind="local")
+
+
+def _default_sandbox() -> BackendRef:
+    return BackendRef(kind="harbor", options={"env": "docker"})
+
+
+def _default_executor() -> BackendRef:
+    return BackendRef(kind="inprocess", options={"max_workers": 8})
+
+
+def _default_sinks() -> list[BackendRef]:
+    return [BackendRef(kind="callback")]
+
+
+class BackendsConfig(Record):
+    """Pluggable infrastructure backends (``docs/17`` §2, D-25..D-29).
+
+    The JSONL session log is always on and is not listed in ``sinks``.
+    """
+
+    storage: BackendRef = Field(default_factory=_default_storage)
+    catalog: CatalogBackendConfig = Field(default_factory=CatalogBackendConfig)
+    sandbox: BackendRef = Field(default_factory=_default_sandbox)
+    executor: BackendRef = Field(default_factory=_default_executor)
+    sinks: list[BackendRef] = Field(default_factory=_default_sinks)
 
 
 class HarborConfig(Record):
     """Harbor integration settings (D-03)."""
 
-    version: str | None = None  # pinned after spike S1 (Q-03)
+    version: str = "0.27.0"  # pinned by spike S1 (docs/spikes/S1-harbor.md)
 
 
 class OnboardingThresholds(Record):
@@ -185,6 +236,7 @@ class HoldoutConfig(Record):
     probes: int = Field(default=16, ge=0)
     gap_tolerance_per_1k: float = Field(default=0.15, ge=0)
     explore_gain: float = Field(default=0.25, ge=0)
+    min_repos_for_repo_holdout: int = Field(default=5, ge=1)  # fewer repos: hold out modules (D-33)
 
 
 class PrefetchConfig(Record):
@@ -214,7 +266,8 @@ class TeacherConfig(Record):
     candidates_per_slot: int = Field(default=20, ge=1)
     novelty: NoveltyWeights = Field(default_factory=NoveltyWeights)
     caps: TeacherCaps = Field(default_factory=TeacherCaps)
-    families_mix: dict[str, Probability] = Field(default_factory=lambda: {"bugfix": 1.0})
+    # None derives the mix from ``goal`` and repo eligibility (docs/17 §4); a mapping overrides it.
+    families_mix: dict[str, Probability] | None = None
     holdout: HoldoutConfig = Field(default_factory=HoldoutConfig)
     prefetch: PrefetchConfig = Field(default_factory=PrefetchConfig)
     diversity: DiversityWeights = Field(default_factory=DiversityWeights)
@@ -223,6 +276,8 @@ class TeacherConfig(Record):
     def _check_band(self) -> Self:
         if self.band[0] > self.band[1]:
             raise ValueError("teacher.band must be [low, high] with low <= high")
+        if self.families_mix is not None and sum(self.families_mix.values()) <= 0:
+            raise ValueError("teacher.families_mix must have a positive total weight")
         return self
 
 
@@ -269,7 +324,7 @@ class LoggingConfig(Record):
 
 
 class WorkspacePathConfig(Record):
-    """Workspace location."""
+    """Workspace location: a local path or a storage URL such as ``s3://bucket/prefix`` (D-25)."""
 
     path: str = "./ws"
 
@@ -277,6 +332,8 @@ class WorkspacePathConfig(Record):
 def _default_families() -> dict[str, dict[str, JsonValue]]:
     return {
         "bugfix": {"enabled": True},
+        "testwrite": {"enabled": True},
+        "reconstruct": {"enabled": True},
         "detect": {"enabled": False},
         "imported": {"enabled": True},
     }
@@ -288,7 +345,9 @@ class EnvloomConfig(Record):
     schema_version: int = Field(default=1, ge=1)
     seed: int = Field(default=1337, ge=0)
     workspace: WorkspacePathConfig = Field(default_factory=WorkspacePathConfig)
+    backends: BackendsConfig = Field(default_factory=BackendsConfig)
     resources: ResourcesConfig = Field(default_factory=ResourcesConfig)
+    goal: Goal = "general"
     harbor: HarborConfig = Field(default_factory=HarborConfig)
     onboarding: OnboardingConfig = Field(default_factory=OnboardingConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)

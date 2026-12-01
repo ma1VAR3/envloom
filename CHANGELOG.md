@@ -16,6 +16,13 @@ All notable user-visible changes are documented here. The format follows
 - Canonical JSON, content-addressed ID constructors, and derived-seed RNGs.
 - `envloom schemas export` and generated JSON Schemas in `schemas/`.
 - `.env.example` documenting the environment variables envloom reads.
+- Config keys for v0.1 (docs/12): `backends` (storage, catalog, sandbox, executor, sinks), `goal`,
+  `resources.local_cache_dir`/`local_cache_max_gb`, `teacher.holdout.min_repos_for_repo_holdout`,
+  default `testwrite` and `reconstruct` family entries, and `teacher.families_mix: null` (derive the
+  mix from the goal). `harbor.version` defaults to the pinned 0.27.0.
+
+### Removed
+- `resources.docker_backend` (replaced by `backends.sandbox`).
 
 ### Changed
 - Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
