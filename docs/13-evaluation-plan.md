@@ -7,11 +7,12 @@ How we will show the tool works, in order of cost. Decisions: [D-14](00-vision-a
 
 | Role | Profile | Notes |
 |---|---|---|
-| Student proxy (main) | Qwen3-14B, mini-swe-agent | Cheap to fine-tune later; 32K native context; hosting/price to verify (Q-04). Fallback Qwen3.8-27B (262K context). |
+| Calibration proxy (main) | Qwen3.8-27B via OpenRouter, mini-swe-agent | Cheapest per rollout (~$0.14) with a large context ([S3](spikes/S3-models-and-pricing.md)) |
+| Small student | Qwen3-14B via OpenRouter, mini-swe-agent | ~41K context; cheaper to fine-tune for the GPU pilot |
 | Trained-baseline reference (later) | SERA-14B (Ai2) | Same base, already SWE-tuned; for the GPU pilot comparison |
 | Second profile | Claude Haiku 5.5 in Claude Code | $0.10/$0.50 per M tokens ≤100K prompt; $0.50/$2.50 beyond (verify) |
 | Showcase | Claude Sonnet 5.5 in Claude Code | Sparingly; reproduces "pass@3 = 0 for a frontier model" style results |
-| Stand-in checkpoint ladder (D-16) | e.g. Qwen3-8B → Qwen3-14B → Qwen3.8-27B → Haiku 5.5 | Successive `policy_version`s emulating an improving student; exact list after hosting check |
+| Stand-in checkpoint ladder (D-16) | e.g. Qwen3-14B → Qwen3.8-27B → Haiku 5.5 → Sonnet 5.5 (few) | Successive `policy_version`s emulating an improving student; exact list after hosting check |
 
 Rules: no local models; free tiers only for smoke tests (their daily token/request limits are below one long rollout).
 

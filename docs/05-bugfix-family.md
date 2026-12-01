@@ -121,11 +121,15 @@ Variants of wording MAY be generated (Tier 1) for diversity, cached per `(templa
 1. Copy **only** the agent's package directory (Harbor `artifacts`) into a fresh tree, **excluding**
    `__pycache__`, `*.pyc`, `*.so`, `*.pth`, `conftest.py`, `sitecustomize.py`, `usercustomize.py`.
 2. Copy pristine hidden + visible tests (agent edits to tests are irrelevant).
-3. Run `python -I -m pytest -q --noconftest -p no:cacheprovider --timeout 60 --junitxml …` with an overall timeout.
+3. Run `python -I -m pytest -q --noconftest -p no:cacheprovider -o pythonpath=. --timeout 60 --junitxml …` with an
+   overall timeout. `-o pythonpath=.` is required: `-I` drops the working directory from `sys.path` (found in the
+   S3 smoke test).
 4. Per unit: **solved** iff all its killing tests pass **or** the enclosing function's AST equals the clean
    version (handles fixes that are correct but where a test still fails for another unit's reason).
 5. **Regressions** = failing tests not explained by any unsolved unit's killing set (and not flaky).
-6. Reward: `binary` = all units solved and zero regressions; `fraction` = solved/total minus a regression penalty
+6. Reward files: write `reward.txt` (default mode) **and** `reward.json` with named values
+   `{"reward", "fraction", "regressions", "infra_error", "unit/<unit_id>"}` (spike S1/S2), plus `units.json`.
+   Reward: `binary` = all units solved and zero regressions; `fraction` = solved/total minus a regression penalty
    [DEFAULT 0 penalty in fraction mode, configurable]; `vector` = per-unit outcomes + regressions.
 7. **Infra errors:** pytest crash not attributable to agent code, verifier timeout while the container was
    resource-starved, missing junit output with a container-level error → `infra_error: true`
