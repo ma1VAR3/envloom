@@ -16,7 +16,7 @@ resources:
   max_parallel_cpu_jobs: 8
   docker_backend: local                    # or a Harbor-supported cloud backend
 harbor:
-  version: "PIN-IN-PHASE-0"                # Q-03
+  version: "0.27.0"                        # pinned by spike S1 (docs/spikes/S1-harbor.md)
 
 onboarding:
   auto_accept: false

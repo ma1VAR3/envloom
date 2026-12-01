@@ -68,9 +68,11 @@ per-task reuse ≤ `max_task_reuse`; a family's share follows `families.mix` wit
 ## 5. Overfitting detector <a id="overfitting-detector"></a>
 
 - **Held-out repos** ([03 §4](03-repo-onboarding.md#4-holdout-marking)) are never proposed for training.
-- Every `holdout.every_steps` [DEFAULT 200 trainer steps] (or on `advance`), the teacher requests a small set of
-  **eval-only** probes on held-out-repo variants predicted near the band (event `holdout_probe_requested`). Trainers
-  run them without gradient (adapters handle `is_eval_only`), or the user reports equivalent held-out eval results.
+- Every `holdout.every_steps` [DEFAULT 200 trainer steps] (or on `advance`), the teacher selects a small set of
+  **eval-only** probes on held-out-repo variants predicted near the band (event `holdout_probe_requested`).
+  **Default delivery [DEFAULT, from spike S2]:** none of the major trainers exposes a no-gradient rollout flag, so
+  the session exposes them via `holdout_tasks()`. The user runs them in their periodic evaluation loop and reports
+  them with `is_eval_only=True`. In-loop probes are an adapter feature only where a trainer supports them.
 - Estimate two abilities: `θ_train` (from training-repo observations) and `θ_holdout` (from probes), both on the same
   scale because unit difficulties for held-out repos come from the shared feature prior.
 - If `θ_train − θ_holdout` grows faster than `gap_tolerance` per 1k steps, multiply T2 and unit-novelty weights by

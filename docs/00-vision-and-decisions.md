@@ -81,9 +81,11 @@ Each entry: decision, reasoning, consequences. Cite by ID elsewhere.
 - **Why:** Harbor already has RL integrations (SkyRL `HarborGenerator`, Prime Intellect verifiers
   `HarborTaskset`/prime-rl recipe, Tinker cookbook, TRL Harbor integration). Emitting Harbor means our tasks
   run in those trainers with no conversion.
-- **Consequences:** Pin a Harbor version after a Phase 0 spike (open: [Q-03](15-open-questions-and-risks.md)).
-  The prior project pinned Harbor 0.15.0, whose docker backend rejected an allowlist network mode; newer docs
-  list allowlist support (verify).
+- **Consequences:** **Harbor 0.27.0 is pinned** (spike [S1](spikes/S1-harbor.md), 2026-11-30). Separate
+  verifiers, `artifacts`, `no-network`/`allowlist` on docker, and the `oracle`/`nop`/`mini-swe-agent`/
+  `claude-code` agents are all supported. (The prior project's 0.15.0 rejected allowlists on docker.) Tasks write
+  both `reward.txt` and a `reward.json` of named values, so trainers that log named rewards surface per-unit
+  outcomes without adapters ([S2](spikes/S2-trainer-integrations.md)).
 
 <a id="d-04"></a>
 ### D-04 Online-first: training rollouts are the calibration signal [DECIDED]
