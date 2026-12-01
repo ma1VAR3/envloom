@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from envloom.families.bugfix import Bugfix
 from envloom.families.bugfix.assets import repo_asset_version
@@ -18,7 +19,7 @@ from envloom.materialize.overlay import emulate_base_tree
 from envloom.materialize.pipeline import materialize_variant
 from envloom.sandbox.base import ImageRef
 from envloom.schemas.variant import VariantSpec
-from tests.fakes import MINILIB_REPO_ID, FixtureContext, minilib_context
+from tests.fakes import FIXTURES, MINILIB_REPO_ID, FixtureContext, minilib_context, minilib_profile
 
 pytestmark = pytest.mark.docker
 
@@ -67,7 +68,7 @@ def _harbor(task: Path, agent: str, jobs: Path) -> dict[str, object]:
 
 
 def test_harbor_oracle_and_nop(base_image: str, tmp_path: Path) -> None:
-    config = {
+    config: dict[str, JsonValue] = {
         "allow_ungrounded_hidden": True,
         "assets": {
             "max_candidates_per_function": 2,
@@ -75,8 +76,6 @@ def test_harbor_oracle_and_nop(base_image: str, tmp_path: Path) -> None:
         },
     }
     ctx = _HarborContext(tmp_path / "ctx", family="bugfix", family_config=config)
-    from tests.fakes import FIXTURES, minilib_profile
-
     ctx.add_repo(
         minilib_profile(), FIXTURES / "repos" / "minilib", FIXTURES / "indices" / "minilib"
     )
