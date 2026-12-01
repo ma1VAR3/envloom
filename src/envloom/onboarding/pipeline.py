@@ -29,6 +29,7 @@ from envloom.errors import ConfigError, EnvloomError, NotFoundError, SandboxErro
 from envloom.ids import canonical_json, make_repo_id, sha256_hex
 from envloom.llm.base import LLMClient
 from envloom.onboarding import envbuild
+from envloom.onboarding.asset_version import ONBOARDING_VERSION, repo_asset_version
 from envloom.onboarding.coverage_map import build_coverage_map, line_rate
 from envloom.onboarding.curated import get_curated
 from envloom.onboarding.docs_index import api_doc_coverage, build_docs_index
@@ -42,6 +43,7 @@ from envloom.onboarding.report import render_markdown
 from envloom.onboarding.sources import FetchedSource, RepoRef, fetch, parse_ref, tree_sha256
 from envloom.onboarding.split import split_tests
 from envloom.onboarding.testrun import RunSetup, SuiteRun, analyze_runs, run_suite
+from envloom.onboarding.visible import TestGroups, build_visible_tree, group_tests
 from envloom.sandbox.base import EnvironmentSpec, ExecRequest, ImageRef, SandboxBackend
 from envloom.schemas.assets import ONBOARDING_ARTIFACTS, CoverageMap
 from envloom.schemas.repo import (
@@ -59,10 +61,12 @@ from envloom.schemas.repo import (
 from envloom.seeding import make_rng
 from envloom.storage.base import Storage
 
-__all__ = ["ONBOARDING_VERSION", "OnboardingError", "onboard_repo"]
+__all__ = ["ONBOARDING_VERSION", "REPO_IMAGE_DIR", "OnboardingError", "onboard_repo"]
 
-#: Version of the onboarding outputs; bump when artifacts change for the same inputs.
-ONBOARDING_VERSION = "1"
+#: Storage directory (under ``repos/<repo_id>/``) of the repo base image: ``Dockerfile`` and
+#: ``context/`` (the visible fork tree).
+REPO_IMAGE_DIR = "base"
+
 
 Visibility = Literal["public", "private"]
 _T = TypeVar("_T")
@@ -81,6 +85,38 @@ class _Env:
     candidate: envbuild.EnvCandidate | None
     dockerfile: str
     error: str
+
+
+@dataclass(slots=True)
+class _RepoImage:
+    image: ImageRef | None
+    dockerfile: str
+    error: str
+    pruned_files: list[str]
+    source_only_in_app: bool | None = None
+    """Whether the package imports only from ``/app`` (``None``: not checkable on this backend)."""
+    location_detail: str = ""
+
+
+#: Probe run in the repo base image: where do the library's import names resolve, and is there any
+#: copy of them in site-packages? The overlay must replace the *only* copy of the source.
+_LOCATION_PROBE = """
+import importlib, json, pathlib, site, sys
+names = sys.argv[1:]
+files = {}
+for name in names:
+    try:
+        mod = importlib.import_module(name)
+        files[name] = getattr(mod, "__file__", None) or ",".join(getattr(mod, "__path__", []))
+    except Exception as exc:
+        files[name] = "ERROR " + repr(exc)
+dirs = set(site.getsitepackages()) | {site.getusersitepackages()}
+copies = sorted(
+    str(p) for d in dirs for n in names
+    for p in (pathlib.Path(d) / n, pathlib.Path(d) / (n + ".py")) if p.exists()
+)
+print(json.dumps({"files": files, "site_copies": copies}, sort_keys=True))
+"""
 
 
 class _Steps:
@@ -497,12 +533,19 @@ class _Pipeline:
             ok = set(passing) | set(inv["flaky"])
             broken = sorted(mapped - ok)
         usable = sorted(set(passing) - set(broken))
+        groups = group_tests(fork, usable)
         visible, hidden = split_tests(
             usable,
             seed=self.config.seed,
             repo_id=repo_id,
             ratio=self.cfg.split.visible_ratio,
             stratify_by=self.cfg.split.stratify_by,
+            groups=groups.group_of,
+            forced_visible=set(groups.group_of.values()) - groups.prunable,
+        )
+        repo_image = self._timed(
+            "repo_image",
+            lambda: self._repo_image(repo_id, env, fork, layout, groups, hidden),
         )
         functions = self._timed(
             "function_index", lambda: build_function_index(repo_id, fork, layout)
@@ -550,6 +593,10 @@ class _Pipeline:
                 loc=size.loc,
                 renamed=bool(rename_map),
                 rename_broken=len(broken),
+                repo_image_ok=(
+                    repo_image.image is not None and repo_image.source_only_in_app is not False
+                ),
+                repo_image_note=repo_image.location_detail or repo_image.error[-200:],
             ),
             self.cfg.thresholds,
         )
@@ -560,17 +607,19 @@ class _Pipeline:
             return "".join(f"{t}\n" for t in items).encode()
 
         st = self.storage
-        st.write_bytes(f"{prefix}/{art['tests_all']}", text_lines(usable))
-        st.write_bytes(f"{prefix}/{art['tests_visible']}", text_lines(visible))
-        st.write_bytes(f"{prefix}/{art['tests_hidden']}", text_lines(hidden))
-        st.write_bytes(
-            f"{prefix}/{art['function_index']}", _json(functions.model_dump(mode="json"))
-        )
-        st.write_bytes(f"{prefix}/{art['coverage_map']}", _json(cmap.model_dump(mode="json")))
-        st.write_bytes(
-            f"{prefix}/{art['docs_index']}",
-            b"".join(canonical_json(p.model_dump(mode="json")) + b"\n" for p in passages),
-        )
+        contents: dict[str, bytes] = {
+            "tests_all": text_lines(usable),
+            "tests_visible": text_lines(visible),
+            "tests_hidden": text_lines(hidden),
+            "function_index": _json(functions.model_dump(mode="json")),
+            "coverage_map": _json(cmap.model_dump(mode="json")),
+            "docs_index": b"".join(
+                canonical_json(p.model_dump(mode="json")) + b"\n" for p in passages
+            ),
+        }
+        for name, data in contents.items():
+            st.write_bytes(f"{prefix}/{art[name]}", data)
+        artifact_sha256 = {name: sha256_hex(data) for name, data in sorted(contents.items())}
         cand = env.candidate
         env_setup = {
             "image_tag": env.image.tag if env.image else None,
@@ -610,6 +659,14 @@ class _Pipeline:
             env=EnvInfo(
                 base_image_digest=envbuild.base_image_digest(cand) if cand else "none",
                 dockerfile_sha256=envbuild.dockerfile_sha256(env.dockerfile),
+                env_image_tag=env.image.tag if env.image else None,
+                repo_image_tag=repo_image.image.tag if repo_image.image else None,
+                repo_image_digest=repo_image.image.digest if repo_image.image else None,
+                repo_dockerfile_sha256=(
+                    envbuild.dockerfile_sha256(repo_image.dockerfile)
+                    if repo_image.dockerfile
+                    else None
+                ),
             ),
             tests=TestInventory(
                 total=len(collected),
@@ -647,9 +704,11 @@ class _Pipeline:
             status=status,
             timings=dict(sorted(self.timings.items())),
             tool_version=__version__,
+            artifact_sha256=artifact_sha256,
         )
         details = {
             "profile": profile.model_dump(mode="json"),
+            "repo_asset_version": repo_asset_version(profile),
             "rename_broken": broken,
             "failing": inv["failing"],
             "skipped": inv["skipped"],
@@ -659,6 +718,14 @@ class _Pipeline:
             "log_tail": runs.get("log_tail", ""),
             "counts": {"visible": len(visible), "hidden": len(hidden), "usable": len(usable)},
             "hidden_runtime_s": round(hidden_runtime, 3),
+            "repo_image": {
+                "tag": repo_image.image.tag if repo_image.image else None,
+                "error": repo_image.error,
+                "pruned_files": repo_image.pruned_files,
+                "source_only_in_app": repo_image.source_only_in_app,
+                "location_detail": repo_image.location_detail,
+                "forced_visible_groups": len(set(groups.group_of.values()) - groups.prunable),
+            },
         }
         st.write_bytes(f"{prefix}/reports/onboarding.json", _json(details))
         st.write_bytes(f"{prefix}/reports/onboarding.md", render_markdown(details).encode())
@@ -672,6 +739,76 @@ class _Pipeline:
             len(usable),
         )
         return profile
+
+    def _repo_image(
+        self,
+        repo_id: str,
+        env: _Env,
+        fork: Path,
+        layout: ProjectLayout,
+        groups: TestGroups,
+        hidden: list[str],
+    ) -> _RepoImage:
+        """Build the repo base image: env image + visible fork at ``/app`` (no hidden tests)."""
+        prefix = f"repos/{repo_id}/{REPO_IMAGE_DIR}"
+        context = self.work / "base_context"
+        shipped = build_visible_tree(fork, context, list(groups.group_of), hidden)
+        pruned = sorted({t.split("::", 1)[0] for t in hidden})
+        leaked = shipped & set(hidden)
+        if leaked:  # cannot happen by construction; never ship a hidden test
+            raise OnboardingError(
+                f"{repo_id}: hidden tests left in the visible tree: {sorted(leaked)[:3]}"
+            )
+        steps = _Steps(self.storage, repo_id)
+        context_sha = tree_sha256(context)
+        if steps.get("repo_context", context_sha) is None:
+            for key in list(self.storage.list_keys(f"{prefix}/context/")):
+                self.storage.delete(key)
+            self.storage.upload_dir(context, f"{prefix}/context")
+            steps.put("repo_context", context_sha, True)
+        if env.image is None or env.candidate is None:
+            self.storage.delete(f"{prefix}/Dockerfile")
+            return _RepoImage(None, "", "no env image", pruned)
+        dockerfile = envbuild.render_repo_dockerfile(env.image.tag, layout.import_root)
+        self.storage.write_bytes(f"{prefix}/Dockerfile", dockerfile.encode())
+        spec = EnvironmentSpec(
+            dockerfile=dockerfile, context_dir=context, python_version=env.candidate.python
+        )
+        try:
+            image = self.sandbox.build(spec)
+        except SandboxError as exc:
+            self.log.warning("%s: repo base image build failed", repo_id)
+            return _RepoImage(None, dockerfile, str(exc)[-3000:], pruned)
+        if self.sandbox.name == "unsafe_local":  # host interpreter: nothing to inspect
+            return _RepoImage(image, dockerfile, "", pruned, None, "not checked (unsafe_local)")
+        ok, detail = self._check_source_location(image, layout.import_names)
+        if not ok:
+            self.log.warning("%s: repo base image exposes source outside /app: %s", repo_id, detail)
+        return _RepoImage(image, dockerfile, "", pruned, ok, detail)
+
+    def _check_source_location(self, image: ImageRef, names: list[str]) -> tuple[bool, str]:
+        """The library must import from ``/app`` only, with no copy in site-packages."""
+        if not names:
+            return True, "no import names"
+        with tempfile.TemporaryDirectory(prefix="envloom-probe-") as tmp:
+            res = self.sandbox.exec(
+                ExecRequest(
+                    image=image,
+                    command=["python", "-c", _LOCATION_PROBE, *names],
+                    workdir=Path(tmp),
+                    timeout_s=300,
+                )
+            )
+        try:
+            data = json.loads(res.stdout.strip().splitlines()[-1])
+        except (IndexError, json.JSONDecodeError):
+            return False, f"probe failed: {(res.stderr or res.stdout)[-500:]}"
+        files: dict[str, str] = data["files"]
+        outside = {n: f for n, f in files.items() if not f.startswith("/app/")}
+        copies: list[str] = data["site_copies"]
+        if outside or copies:
+            return False, json.dumps({"outside_app": outside, "site_copies": copies})
+        return True, json.dumps(files, sort_keys=True)
 
     def _retrieved_at(self, repo_id: str, archive_sha256: str) -> datetime:
         """Keep the first retrieval time of identical content, so re-runs reproduce the profile."""

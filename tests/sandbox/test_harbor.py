@@ -63,13 +63,13 @@ def test_image_tag_is_content_addressed(tmp_path: Path) -> None:
     assert image_tag(spec.model_copy(update={"dockerfile": "FROM x"})) != image_tag(spec)
 
 
-def test_context_digest_tracks_symlinks_and_modes(tmp_path: Path) -> None:
+def test_context_digest_tracks_symlinks_not_modes(tmp_path: Path) -> None:
     root = tmp_path / "r"
     root.mkdir()
     (root / "s.sh").write_text("echo\n")
     before = context_digest(root)
     (root / "s.sh").chmod(0o755)
-    assert context_digest(root) != before
+    assert context_digest(root) == before
     (root / "link").symlink_to("s.sh")
     assert context_digest(root) != before
 

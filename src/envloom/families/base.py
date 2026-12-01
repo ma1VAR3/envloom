@@ -153,7 +153,11 @@ class _ContextBase(Protocol):
         ...
 
     def repo_image(self, repo_id: str) -> ImageRef:
-        """The repository's built environment image."""
+        """The repo base image: env image + clean renamed fork at ``/app`` with visible tests only.
+
+        Task images are ``FROM`` it plus an overlay; verifiers start from it too. Built (or reused)
+        with :func:`envloom.onboarding.ensure_repo_image` (``docs/03`` §2 step 3).
+        """
         ...
 
     def repo_asset(self, repo_id: str, name: ArtifactName) -> Path:

@@ -107,7 +107,7 @@ class SubprocessDockerCLI:
 
 
 def context_digest(context_dir: Path) -> str:
-    """SHA-256 over the sorted relative paths, modes and bytes of a build context.
+    """SHA-256 over the sorted relative paths and bytes of a build context.
 
     Volatile tool files (``__pycache__`` and similar) are skipped so a context that only differs in
     caches hashes the same. Symlinks are hashed by their target text.
@@ -121,8 +121,9 @@ def context_digest(context_dir: Path) -> str:
         if path.is_symlink():
             h.update(b"L\0" + rel.as_posix().encode() + b"\0" + str(path.readlink()).encode())
         elif path.is_file():
-            executable = b"x" if path.stat().st_mode & 0o111 else b"-"
-            h.update(b"F\0" + rel.as_posix().encode() + b"\0" + executable)
+            # File modes are not hashed: storage backends need not preserve them, and an image
+            # rebuilt from a materialized copy must get the same tag.
+            h.update(b"F\0" + rel.as_posix().encode() + b"\0")
             h.update(hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()
 

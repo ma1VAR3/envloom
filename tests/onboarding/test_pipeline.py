@@ -10,8 +10,13 @@ import pytest
 from envloom.config.models import EnvloomConfig
 from envloom.errors import ConfigError, SandboxError
 from envloom.llm.base import LLMRequest, LLMResponse
-from envloom.onboarding import OnboardingError, onboard_repo
-from envloom.sandbox.base import EnvironmentSpec, ExecRequest, ExecResult, ImageRef
+from envloom.onboarding import (
+    OnboardingError,
+    ensure_repo_image,
+    onboard_repo,
+    repo_asset_version,
+)
+from envloom.sandbox.base import EnvironmentSpec, ExecRequest, ExecResult, ImageRef, SandboxSpec
 from envloom.sandbox.local import UnsafeLocalSandbox
 from envloom.schemas import CoverageMap, DocPassage, FunctionIndex
 from envloom.schemas.assets import ONBOARDING_ARTIFACTS
@@ -55,7 +60,7 @@ def test_onboard_minilib_public(minilib_src: Path) -> None:
     all_tests = read("tests_all").splitlines()
     visible, hidden = read("tests_visible").splitlines(), read("tests_hidden").splitlines()
     assert len(all_tests) == 41 and sorted(visible + hidden) == all_tests
-    assert abs(len(visible) - len(hidden)) <= 6
+    assert visible and hidden  # split by test definition: parametrized cases move together
     fi = FunctionIndex.model_validate_json(read("function_index"))
     assert {f.file for f in fi.functions} == {
         f"src/acme_minilib/{m}.py" for m in ("mathutil", "stack", "textutil")
@@ -78,6 +83,25 @@ def test_onboard_minilib_public(minilib_src: Path) -> None:
         "reports/onboarding.json",
     ):
         assert storage.exists(f"{prefix}/{key}"), key
+    # repo base image: visible tests only, recorded in the profile, rebuildable from storage
+    assert profile.env.repo_image_tag and profile.env.env_image_tag
+    assert storage.exists(f"{prefix}/base/Dockerfile")
+    base_tests = "".join(
+        storage.read_bytes(k).decode()
+        for k in storage.list_keys(f"{prefix}/base/context/tests/")
+        if k.endswith(".py")
+    )
+    hidden_funcs = {h.split("::")[-1].split("[")[0] for h in hidden}
+    assert hidden_funcs and not any(f"def {f}(" in base_tests for f in hidden_funcs)
+    assert not any("__pycache__" in k for k in storage.list_keys(f"{prefix}/base/context/"))
+    assert (
+        ensure_repo_image(storage, UnsafeLocalSandbox(), profile).tag == profile.env.repo_image_tag
+    )
+    assert set(profile.artifact_sha256) == set(ONBOARDING_ARTIFACTS)
+    report = json.loads(storage.read_bytes(f"{prefix}/reports/onboarding.json"))
+    assert report["repo_asset_version"] == repo_asset_version(profile)
+    check = next(c for c in profile.feasibility.checks if c.name == "repo_image")
+    assert check.passed and "unsafe_local" in check.note
     setup = json.loads(storage.read_bytes(f"{prefix}/env/setup.json"))
     assert setup["install"] == "pythonpath" and setup["source_pkgs"] == ["acme_minilib"]
     assert (
@@ -245,5 +269,29 @@ def test_onboard_minilib_with_docker(minilib_src: Path) -> None:
     )
     setup = json.loads(storage.read_bytes(f"repos/{profile.repo_id}/env/setup.json"))
     assert setup["editable_install_ok"] is True and setup["image_tag"].startswith("envloom-")
+    assert profile.env.repo_image_tag and profile.env.repo_image_tag.startswith("envloom-")
+    check = next(c for c in profile.feasibility.checks if c.name == "repo_image")
+    assert check.passed, check.note
+    sandbox = HarborSandbox()
+    image = ensure_repo_image(storage, sandbox, profile)
+    probe = (
+        "import acme_minilib, pathlib; print(acme_minilib.__file__); "
+        "print(len(list(pathlib.Path('/app').rglob('*.pyc')))); "
+        "print(sorted(p.name for p in pathlib.Path('/app/tests').glob('*.py')))"
+    )
+    res = sandbox.exec(
+        ExecRequest(
+            image=image,
+            command=["python", "-c", probe],
+            workdir=Path(storage.materialize(f"repos/{profile.repo_id}/env")),
+        )
+    )
+    lines = res.stdout.splitlines()
+    assert lines[0].startswith("/app/src/acme_minilib/") and lines[1] == "0", res.stderr
+    hidden = storage.read_bytes(f"repos/{profile.repo_id}/indices/tests_hidden.txt").decode()
+    with sandbox.start(SandboxSpec(image=image)) as box:
+        shipped = box.exec(["sh", "-c", "cat /app/tests/*.py"], cwd="/app").stdout
+    for node in hidden.split():
+        assert f"def {node.split('::')[-1].split('[')[0]}(" not in shipped
     tests_all = storage.read_bytes(f"repos/{profile.repo_id}/indices/tests_all.txt")
     assert len(tests_all.decode().splitlines()) == 41

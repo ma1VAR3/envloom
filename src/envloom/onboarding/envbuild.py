@@ -28,6 +28,7 @@ __all__ = [
     "choose_python",
     "env_candidates",
     "render_dockerfile",
+    "render_repo_dockerfile",
 ]
 
 #: Pinned base images (``docker pull`` on 2026-11-30; refresh deliberately) [DEFAULT].
@@ -169,6 +170,30 @@ def render_dockerfile(cand: EnvCandidate) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def render_repo_dockerfile(env_image_tag: str, import_root: str) -> str:
+    """Dockerfile of the repo base image (build context = the visible fork tree).
+
+    ``FROM`` the env image (content-addressed tag), the tree at ``/app``, an offline editable
+    install, and no bytecode anywhere. ``PYTHONPATH`` also points at the import root so imports work
+    even if the build backend cannot do an editable install.
+    """
+    root = "/app" if import_root in {"", "."} else f"/app/{import_root}"
+    return "\n".join(
+        [
+            f"FROM {env_image_tag}",
+            "ENV PYTHONDONTWRITEBYTECODE=1",
+            f"ENV PYTHONPATH={root}",
+            "WORKDIR /app",
+            "COPY . /app",
+            "RUN python -m pip install --no-deps --no-build-isolation --no-index --quiet -e /app"
+            " || echo 'envloom: editable install failed; relying on PYTHONPATH'",
+            "RUN find /app -name __pycache__ -type d -prune -exec rm -rf {} + "
+            "&& find /app -name '*.py[co]' -delete",
+            "",
+        ]
+    )
 
 
 def dockerfile_sha256(text: str) -> str:

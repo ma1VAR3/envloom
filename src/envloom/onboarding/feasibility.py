@@ -5,7 +5,8 @@ is the weighted fraction of passed checks. The tool never accepts automatically 
 ``onboarding.auto_accept`` is set; the user makes the final call.
 
 [DEFAULT] classification: installs offline, clean pass rate, flaky fraction, suite runtime and
-rename equivalence are hard; license (public repos), test count, line coverage, documentation
+rename equivalence and the repo base image (built, with the library importable only from ``/app``)
+are hard; license (public repos), test count, line coverage, documentation
 coverage, hidden-subset runtime and size are soft. For private repositories the license check is
 report-only (always passes, with a note; ``docs/17`` §3).
 """
@@ -24,6 +25,7 @@ _WEIGHTS: dict[str, float] = {
     "flaky_fraction": 2.0,
     "suite_runtime": 2.0,
     "rename_equivalent": 2.0,
+    "repo_image": 2.0,
     "license_permissive": 2.0,
     "test_count": 1.5,
     "line_coverage": 1.5,
@@ -53,6 +55,9 @@ class FeasibilityInputs:
     loc: int
     renamed: bool
     rename_broken: int
+    repo_image_ok: bool = True
+    """Repo base image built, and the library imports only from ``/app`` (no site-packages copy)."""
+    repo_image_note: str = ""
 
 
 def score_feasibility(inp: FeasibilityInputs, th: OnboardingThresholds) -> Feasibility:
@@ -140,6 +145,14 @@ def score_feasibility(inp: FeasibilityInputs, th: OnboardingThresholds) -> Feasi
     )
     low, high = th.loc_range
     add("size", low <= inp.loc <= high, inp.loc, f"{low}-{high}", hard=False)
+    add(
+        "repo_image",
+        inp.installs_offline and inp.repo_image_ok,
+        inp.repo_image_ok,
+        True,
+        hard=True,
+        note=inp.repo_image_note[:300],
+    )
     if inp.renamed:
         limit = max(1, int(MAX_RENAME_BROKEN_FRACTION * max(inp.test_count, 1)))
         add(
