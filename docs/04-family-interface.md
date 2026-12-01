@@ -73,6 +73,44 @@ Every materialized task's verifier MUST write, in addition to Harbor's `/logs/ve
   outside agent code). The reward file then contains the configured `infra_error_reward` (default `0`) **but**
   consumers MUST treat the rollout as invalid ([D-18](00-vision-and-decisions.md#d-18)). Our adapters do this.
 - Verifier logic is deterministic; it never calls an LLM unless the family enables Tier 3 ([10](10-llm-usage-tiers.md)).
+- `infra_error_kind` is one of `image_build`, `image_pull`, `sandbox_start`, `sandbox_lost`,
+  `agent_timeout`, `verifier_timeout`, `verifier_crash`, `missing_output`, `resource_exhausted`,
+  `network`, `provider_error`, `other` [DEFAULT]. Details go to `signals.infra_detail`
+  (`envloom.materialize.verifier_kit.INFRA_ERROR_KINDS`).
+
+## 3a. Task layout: one base image per repo, thin overlay per task <a id="task-layout"></a> [DEFAULT]
+
+Thousands of variants must not mean thousands of repository copies or images, and some runtimes can
+only start a fixed list of images and change files at start. Every family therefore materializes a
+**thin overlay** on top of the **repo base image** that onboarding builds (`ctx.repo_image(repo_id)`):
+the environment plus the clean fork at `/app` with visible tests only (hidden tests removed exactly as
+`envloom.materialize.layout.ship_visible_tests` does), no `.git`, no bytecode.
+
+```
+tasks/<task_id>/
+  instruction.md
+  task.toml                    # [metadata]: envloom_task_format, family, repo_id, variant_id, unit_ids, knobs
+  environment/
+    Dockerfile                 # FROM <repo base image>; COPY overlay/ /app/; RUN rm -rf <deletions>
+    overlay.json               # OverlayManifest (canonical, sorted)
+    overlay/<path>             # whole replacement files relative to the repo root (never diffs)
+  solution/solve.sh, solve.py  # oracle entry point; honors ENVLOOM_APP_DIR
+  tests/
+    Dockerfile                 # FROM <repo base image>; keep a pristine copy of /app; COPY . /tests/
+    test.sh, verify.py         # verifier entry point; honors ENVLOOM_APP_DIR/TESTS_DIR/LOG_DIR/BASE_DIR
+    verifier_kit.py            # stdlib-only helpers (copied verbatim)
+    ...                        # family files (e.g. pristine tests incl. hidden ones, verifier config)
+```
+
+- `overlay.json` is `envloom.materialize.overlay.OverlayManifest`:
+  `{schema_version, base_image, repo_asset_version, repo_root: "/app", files: [{path, sha256, mode}],
+  delete: [paths]}`. Replacement files are whole files: a diff of a planted change would reveal the fix.
+- Runtimes that cannot build images start the base image and run
+  `python verifier_kit.py apply-overlay overlay.json overlay /app` (or call
+  `verifier_kit.apply_overlay`), which checks every file's SHA-256.
+- The common gates ([11 §1](11-quality-and-reports.md#gates)) emulate a container start without
+  Harbor: they rebuild the base `/app` from the clean fork (hidden tests removed), apply the overlay,
+  optionally run `solution/solve.py`, and run `tests/verify.py` through the `SandboxBackend`.
 
 ## 4. Composition rules
 
