@@ -90,6 +90,7 @@ def f(attr_name, obj, **kw):
     path = "src/attr/data.txt"
     mod = importlib.import_module("attr")
     code = "from attr.validators import x"
+    gen = ", w=__import__('attr._make')._make.W):"
     g(attr=1)
     return attr.s, version("python-attrs")
 '''
@@ -101,6 +102,7 @@ def f(attr_name, obj, **kw):
     assert 'getattr(obj, "attr")' in out and "obj.attr" in out and "g(attr=1)" in out
     assert '"acme_attr.validators.instance_of"' in out and '"src/acme_attr/data.txt"' in out
     assert '"from acme_attr.validators import x"' in out
+    assert "__import__('acme_attr._make')._make.W" in out
     assert 'import_module("acme_attr")' in out and 'version("acme_attr")' in out
     assert "return acme_attr.s" in out and "attr_name" in out
 

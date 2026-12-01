@@ -183,7 +183,11 @@ class _Renamer(cst.CSTTransformer):
         self.word = _word_re(names)
         alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
         # Generated code such as ``"from jinja2.runtime import "`` (template compilers).
-        self.import_stmt = re.compile(rf"\b(?:from|import)\s+(?:{alts})(?![A-Za-z0-9_])")
+        # Also ``"__import__('attr._make')"`` (attrs' generated methods).
+        self.import_stmt = re.compile(
+            rf"(?:\b(?:from|import)\s+|(?:__import__|import_module)\(\s*[\"'])(?:{alts})"
+            r"(?![A-Za-z0-9_])"
+        )
         self._skip: set[int] = set()
 
     # --- imports
