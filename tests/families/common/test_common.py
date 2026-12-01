@@ -255,3 +255,14 @@ def test_driver_main_without_jobs(tmp_path: Path) -> None:
     (tmp_path / "jobs.json").write_text(json.dumps({"pythonpath": ".", "timeout_s": 1, "jobs": []}))
     assert _driver.main(["x", str(tmp_path / "jobs.json"), str(tmp_path / "out/r.json")]) == 0
     assert json.loads((tmp_path / "out/r.json").read_text()) == []
+
+
+def test_entry_points_register_both_families() -> None:
+    from envloom.families.registry import clear_registry, get_family, load_entry_point_families
+
+    clear_registry()
+    try:
+        assert {"reconstruct", "testwrite"} <= set(load_entry_point_families())
+        assert get_family("testwrite").name == "testwrite"
+    finally:
+        clear_registry()
