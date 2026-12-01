@@ -54,6 +54,9 @@ Changelog = "https://github.com/ma1VAR3/envloom/blob/main/CHANGELOG.md"
 [project.scripts]
 envloom = "envloom.cli:app"
 
+[project.entry-points."envloom.families"]
+bugfix = "envloom.families.bugfix:Bugfix"
+
 [dependency-groups]
 dev = [
     "mypy>=1.11",

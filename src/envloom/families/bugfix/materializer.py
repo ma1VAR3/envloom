@@ -436,6 +436,7 @@ def _write_task(
         "total_timeout_s": cfg.verifier.total_timeout_s,
         "units": config_units,
         "visible_test_hashes": hashes,
+        "shipped_tests": sorted(shipped_tests),
     }
 
     write_file(tests / "verifier_config.json", json.dumps(config, indent=1, sort_keys=True) + "\n")
