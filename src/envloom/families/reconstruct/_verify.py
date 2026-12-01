@@ -1,0 +1,279 @@
+"""Verifier of ``reconstruct`` tasks (``docs/19`` §3), shipped as ``tests/verify.py``.
+
+Runs in the separate, no-network verifier container (stdlib + pytest only; envloom is not
+installed there). It copies only the agent's package directories over a pristine checkout, runs
+the whole test suite with ``-o pythonpath=…`` and writes ``reward.txt``, ``reward.json`` and
+``units.json`` (the contract in ``docs/04`` §3).
+
+A unit is solved iff all its graded killing tests pass, or the agent's function is
+AST-identical to the original. Regressions are failing tests not explained by an unsolved unit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+#: Files never copied from the agent's artifacts (they would run code at import or collection).
+STRIP_NAMES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py", "__pycache__"})
+STRIP_SUFFIXES = frozenset({".pyc", ".pyo", ".pth", ".so", ".pyd"})
+
+
+def sanitized_copy(src: Path, dst: Path) -> None:
+    """Copy an artifact (file or directory) without bytecode, ``.pth`` or conftest files."""
+
+    def ignore(_dir: str, names: list[str]) -> set[str]:
+        return {n for n in names if n in STRIP_NAMES or Path(n).suffix in STRIP_SUFFIXES}
+
+    if src.is_dir():
+        shutil.copytree(src, dst, ignore=ignore, symlinks=False)
+    elif src.is_file() and src.name not in STRIP_NAMES:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+
+
+def junit_outcomes(xml_path: Path) -> tuple[set[str], set[str]]:
+    """Passed (including skipped) and failed node IDs of a ``junit_family=xunit1`` report."""
+    passed: set[str] = set()
+    failed: set[str] = set()
+    for case in ET.parse(xml_path).getroot().iter("testcase"):
+        file = case.get("file")
+        if not file:
+            continue
+        module = file[:-3].replace("/", ".") if file.endswith(".py") else file
+        classname = case.get("classname", "")
+        rest = classname[len(module) :].lstrip(".") if classname.startswith(module) else ""
+        node = "::".join([file, *[p for p in rest.split(".") if p], case.get("name", "")])
+        bad = case.find("failure") is not None or case.find("error") is not None
+        (failed if bad else passed).add(node)
+    return passed, failed
+
+
+def run_pytest(work: Path, targets: list[str], spec: dict[str, Any]) -> dict[str, Any]:
+    """Run pytest in ``work`` and return passed node IDs plus run metadata."""
+    xml = work.parent / "junit.xml"
+    cmd = [
+        sys.executable,
+        "-I",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        f"pythonpath={spec['pythonpath']}",
+        "-o",
+        "junit_family=xunit1",
+        "--junitxml",
+        str(xml),
+    ]
+    per_test = importlib.util.find_spec("pytest_timeout") is not None
+    if per_test:
+        cmd += ["--timeout", str(int(spec["per_test_timeout_s"]))]
+    env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
+    out: dict[str, Any] = {"exit_code": None, "timed_out": False, "per_test_timeout": per_test}
+    try:
+        proc = subprocess.run(
+            [*cmd, *targets],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=float(spec["total_timeout_s"]),
+            check=False,
+        )
+        out["exit_code"] = proc.returncode
+    except subprocess.TimeoutExpired:
+        out["timed_out"] = True
+    passed: set[str] = set()
+    if xml.exists() and xml.stat().st_size:
+        try:
+            passed, _ = junit_outcomes(xml)
+        except ET.ParseError:
+            passed = set()
+    out["passed"] = passed
+    return out
+
+
+def function_dump(source: str | None, qualname: str) -> str | None:
+    """``ast.dump`` of function ``qualname`` without its docstring, or ``None``."""
+    if source is None:
+        return None
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    target = qualname.split(".")
+    body: list[ast.stmt] = tree.body
+    node: ast.stmt | None = None
+    for i, name in enumerate(target):
+        node = next(
+            (
+                n
+                for n in body
+                if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+                and n.name == name
+            ),
+            None,
+        )
+        if node is None:
+            return None
+        if i < len(target) - 1:
+            if not isinstance(node, ast.ClassDef):
+                return None
+            body = node.body
+    if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        return None
+    stmts = list(node.body)
+    if (
+        stmts
+        and isinstance(stmts[0], ast.Expr)
+        and isinstance(stmts[0].value, ast.Constant)
+        and isinstance(stmts[0].value.value, str)
+    ):
+        stmts = stmts[1:]
+    return ast.dump(ast.Module(body=stmts, type_ignores=[]))
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def grade(
+    spec: dict[str, Any], passed: set[str], app: Path, pristine: Path
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Per-unit outcomes and regressions from the set of passing tests."""
+    failed = {t for t in spec["tests_all"] if t not in passed}
+    units = []
+    unexplained = set(failed)
+    for u in spec["units"]:
+        graded = list(u["graded_tests"])
+        bad = sorted(t for t in graded if t in failed)
+        if not bad:
+            outcome, rule = "solved", "tests"
+        elif function_dump(_read(app / u["file"]), u["qualname"]) == function_dump(
+            _read(pristine / u["file"]), u["qualname"]
+        ):
+            outcome, rule = "solved", "ast_equal"
+        else:
+            outcome, rule = "unsolved", "tests"
+        if outcome == "unsolved":
+            unexplained -= set(u["killing_tests"])
+        units.append(
+            {
+                "unit_id": u["unit_id"],
+                "outcome": outcome,
+                "evidence": {"rule": rule, "tests_failed": bad},
+            }
+        )
+    return units, sorted(unexplained)
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def write_outputs(logs: Path, result: dict[str, Any]) -> None:
+    """Write ``units.json``, ``reward.json`` and ``reward.txt``."""
+    logs.mkdir(parents=True, exist_ok=True)
+    units = result["units"]
+    solved = sum(1 for u in units if u["outcome"] == "solved")
+    named = {
+        "reward": result["reward"],
+        "fraction": solved / len(units) if units else 0.0,
+        "regressions": float(result["regressions"]["count"]),
+        "infra_error": float(result["infra_error"]),
+    }
+    named.update({f"unit/{u['unit_id']}": float(u["outcome"] == "solved") for u in units})
+    _atomic_write(logs / "units.json", json.dumps(result, indent=1, sort_keys=True) + "\n")
+    _atomic_write(logs / "reward.json", json.dumps(named, sort_keys=True) + "\n")
+    _atomic_write(logs / "reward.txt", repr(float(result["reward"])) + "\n")
+
+
+def verify(app: Path, tests: Path) -> dict[str, Any]:
+    """Grade the agent tree at ``app`` with the bundle at ``tests``; returns ``units.json``."""
+    start = time.monotonic()
+    spec: dict[str, Any] = json.loads((tests / "spec.json").read_text(encoding="utf-8"))
+    mode = spec["reward_mode"]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            shutil.copytree(tests / "repo", work)
+            missing = []
+            for pkg in spec["packages"]:
+                dst = work / pkg
+                if dst.is_dir():
+                    shutil.rmtree(dst)
+                elif dst.exists():
+                    dst.unlink()
+                if (app / pkg).exists():
+                    sanitized_copy(app / pkg, dst)
+                else:
+                    missing.append(pkg)
+            run = run_pytest(work, list(spec["test_paths"]), spec)
+            units, regressions = grade(spec, run["passed"], work, tests / "repo")
+        solved = sum(1 for u in units if u["outcome"] == "solved")
+        binary = 1.0 if solved == len(units) and not regressions else 0.0
+        fraction = solved / len(units) if units else 0.0
+        return {
+            "schema_version": 1,
+            "reward_mode": mode,
+            "reward": binary if mode == "binary" else fraction,
+            "units": units,
+            "regressions": {"count": len(regressions), "tests": regressions},
+            "infra_error": False,
+            "infra_error_kind": None,
+            "signals": {
+                "missing_artifacts": missing,
+                "suite_exit_code": run["exit_code"],
+                "suite_timeout": run["timed_out"],
+                "per_test_timeout": run["per_test_timeout"],
+            },
+            "timings": {"total_s": round(time.monotonic() - start, 3)},
+        }
+    except Exception as exc:  # a verifier crash is an infrastructure error (D-18)
+        return {
+            "schema_version": 1,
+            "reward_mode": mode,
+            "reward": float(spec.get("infra_error_reward", 0.0)),
+            "units": [
+                {"unit_id": u["unit_id"], "outcome": "error", "evidence": {}} for u in spec["units"]
+            ],
+            "regressions": {"count": 0, "tests": []},
+            "infra_error": True,
+            "infra_error_kind": type(exc).__name__,
+            "signals": {"error": str(exc)[:500]},
+            "timings": {"total_s": round(time.monotonic() - start, 3)},
+        }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command-line entry point (``--app``, ``--tests``, ``--logs``)."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", default="/app")
+    parser.add_argument("--tests", default="/tests")
+    parser.add_argument("--logs", default="/logs/verifier")
+    args = parser.parse_args(argv)
+    result = verify(Path(args.app).resolve(), Path(args.tests).resolve())
+    write_outputs(Path(args.logs).resolve(), result)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
