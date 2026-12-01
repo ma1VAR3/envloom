@@ -161,7 +161,11 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 source = ["envloom"]
 branch = true
-omit = ["src/envloom/_version.py"]
+omit = [
+    "src/envloom/_version.py",
+    # Executed only inside sandboxes (separate processes); covered by the onboarding pipeline tests.
+    "src/envloom/onboarding/container/*",
+]
 
 [tool.coverage.report]
 show_missing = true

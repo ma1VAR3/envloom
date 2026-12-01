@@ -143,3 +143,34 @@ def test_repo_asset_version_ignores_bookkeeping() -> None:
         "split",
         "artifacts",
     }
+
+
+def test_ensure_images_error_paths() -> None:
+    import pytest
+
+    from envloom.errors import SandboxError
+    from envloom.onboarding import ensure_env_image, ensure_repo_image
+    from envloom.sandbox.local import UnsafeLocalSandbox
+    from tests.fakes import MemoryStorage
+
+    storage, sandbox = MemoryStorage(), UnsafeLocalSandbox()
+    profile = minilib_profile()
+    with pytest.raises(SandboxError, match="no environment"):
+        ensure_env_image(storage, sandbox, profile)
+    rid = profile.repo_id
+    storage.write_bytes(f"repos/{rid}/env/Dockerfile", b"FROM x")
+    storage.write_bytes(f"repos/{rid}/fork/a.py", b"")
+    env = profile.env.model_copy(update={"env_image_tag": "envloom-wrong"})
+    with pytest.raises(SandboxError, match="env image tag"):
+        ensure_env_image(storage, sandbox, profile.model_copy(update={"env": env}))
+    from envloom.sandbox.base import EnvironmentSpec
+
+    tag = sandbox.build(EnvironmentSpec(dockerfile="FROM x", context_dir=Path())).tag
+    env = profile.env.model_copy(update={"env_image_tag": tag})
+    with pytest.raises(SandboxError, match="no repo base image"):
+        ensure_repo_image(storage, sandbox, profile.model_copy(update={"env": env}))
+    storage.write_bytes(f"repos/{rid}/base/Dockerfile", b"FROM y")
+    storage.write_bytes(f"repos/{rid}/base/context/a.py", b"")
+    env = env.model_copy(update={"repo_image_tag": "envloom-other"})
+    with pytest.raises(SandboxError, match="repo image tag"):
+        ensure_repo_image(storage, sandbox, profile.model_copy(update={"env": env}))
