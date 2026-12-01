@@ -10,6 +10,9 @@ methods are [DECIDED] unless an integration spike forces a change.
 from envloom import Workspace, TargetProfile, RolloutResult
 
 ws = Workspace.init("./ws")  # or Workspace.open("./ws")
+# Embedders pass backends explicitly (all optional; defaults are local), see docs/17 §2:
+# ws = Workspace.open("s3://bucket/ws", catalog="postgresql://…", sandbox=my_backend,
+#                     executor=my_executor, sinks=[my_sink])
 
 # --- offline, model-independent ---
 ws.onboard(
@@ -19,7 +22,18 @@ print(ws.reports.onboarding())  # multi-repo summary (markdown/json)
 ws.accept(["r-pyparsing-…"])
 ws.reject(["r-…"])
 ws.set_holdout(["r-…"])
-ws.build_assets(families=["bugfix"])  # resumable; background-capable
+job = ws.build_assets(families=["bugfix", "testwrite", "reconstruct"])  # JobHandle (D-28)
+job.wait()  # or poll job.status / stream job.events() / job.cancel()
+
+# --- batch generation: N calibrated environments for a fixed model, no session (D-34) ---
+gen = ws.generate(
+    profile=TargetProfile.load("profiles/qwen3.8-27b.yaml"),
+    n=200,
+    band=(0.25, 0.75),
+    goal="codebase_specialization",
+    budget_usd=25,
+)
+tasks = gen.wait()  # list of task handles with difficulty estimates; export with ws.export(...)
 ws.estimate_cost(plan="assets")  # dry run (11)
 
 # --- online session (attached to a training run) ---
@@ -68,6 +82,10 @@ candidates; otherwise it returns ready archive tasks.
 **Thread/process safety:** one `Session` object owns state. Multiple trainer workers call it via the HTTP service or
 write per-worker event logs that the session merges ([01 §6](01-architecture.md#6-concurrency-and-process-model)).
 
+Long-running methods (`onboard`, `build_assets`, `generate`, `calibrate`, `export`) return a `JobHandle`
+([17 §2.3](17-extensibility-and-embedding.md)). Every event is also published to the configured event sinks
+([17 §2.4](17-extensibility-and-embedding.md)).
+
 ## 2. CLI <a id="cli"></a>
 
 ```
@@ -79,6 +97,10 @@ envloom tasks [list|show <task>|materialize <variant-spec.json>|validate <task>]
 envloom session [create|resume|status|report-file <results.jsonl>|advance <version>|close] --name ...
 envloom serve --session <name> [--host --port]        # HTTP service
 envloom calibrate --profile <yaml> [--preset ...] [--budget-usd X] [--repos ...]
+envloom generate --profile <yaml> -n N [--band LO HI] [--goal G] [--families ...] [--budget-usd X]
+envloom repos curated [list|add <name...>]
+envloom jobs [list|show <id>|cancel <id>]
+envloom catalog [migrate|rebuild]
 envloom export --spec <yaml>      envloom import <dir|hf-dataset>
 envloom report [onboarding|assets|session <name>|export <packet>|datacard <packet>]
 envloom cost --plan <assets|calibrate|session> [...]   # dry run

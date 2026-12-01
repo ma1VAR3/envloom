@@ -11,10 +11,20 @@ time per library, mostly here). A feasibility report lets users reject unsuitabl
 ## 1. Input
 
 ```
-envloom onboard <ref> [<ref> ...] | --file repos.txt
-<ref> := git URL[@tag|@commit] | pypi:<name>==<version> | local path
+envloom onboard <ref> [<ref> ...] | --file repos.txt [--visibility public|private]
+<ref> := git URL[@tag|@commit] | pypi:<name>==<version> | local path | archive | curated:<name>
 ```
 Pinned versions are REQUIRED for reproducibility; unpinned refs are resolved to a commit/sdist hash and recorded.
+A workspace may hold 0 to hundreds of repos ([D-31](00-vision-and-decisions.md#d-31)). Private git repos use
+credentials from the environment or the system git credential helper; envloom never stores credentials.
+`curated:<name>` picks from the curated registry of pre-vetted public repos shipped with envloom
+(`envloom repos curated list`). Visibility defaults to `public` for curated and PyPI refs and must be stated for
+others. It changes defaults: renaming off and license gating relaxed for private repos.
+
+**Family eligibility** is computed from the profile and stored on it (`eligible_families`). Examples:
+hidden-only bugfix units need `api_doc_coverage` above the threshold; `testwrite` and `reconstruct` need enough
+non-flaky tests covering the target functions. The teacher uses it to adapt the family mix
+([D-32](00-vision-and-decisions.md#d-32)).
 
 ## 2. Pipeline (each step is an idempotent, cached job)
 

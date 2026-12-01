@@ -10,11 +10,27 @@ schema_version: 1
 seed: 1337                                 # D-10
 
 workspace:
-  path: ./ws
+  path: ./ws                               # local path or URL, e.g. s3://bucket/prefix (D-25)
+backends:                                  # all pluggable (docs/17 §2); entry-point names or import paths
+  storage:
+    kind: local                            # local | s3 | any fsspec protocol | <plugin>
+    options: {}                            # e.g. {endpoint_url: "https://…", region: auto}; creds from env
+  catalog:
+    url: sqlite:///{workspace}/catalog.sqlite   # or postgresql://user@host/db (password from env)
+  sandbox:
+    kind: harbor                           # harbor | <plugin>
+    options: {env: docker}                 # Harbor environment provider
+  executor:
+    kind: inprocess                        # inprocess | <plugin>
+    options: {max_workers: 8}
+  sinks:                                   # JSONL session log is always on in addition to these
+    - {kind: callback}                     # callback | otel | <plugin>
 resources:
   max_parallel_containers: 8
   max_parallel_cpu_jobs: 8
-  docker_backend: local                    # or a Harbor-supported cloud backend
+  local_cache_dir: ~/.cache/envloom        # local working set for storage-backed workspaces
+  local_cache_max_gb: 50
+goal: general                              # bug_fixing | test_writing | codebase_specialization | general (D-32)
 harbor:
   version: "0.27.0"                        # pinned by spike S1 (docs/spikes/S1-harbor.md)
 
@@ -59,6 +75,17 @@ families:
     verifier: {per_test_timeout_s: 60, total_timeout_s: 1200, cpus: 2, memory_mb: 4096}
     agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096}
     llm: {...}                              # per-role toggles, 10 §2
+  testwrite:                                # docs/18
+    enabled: true
+    knobs: {scope: [function, class, module], visibility: [white_box, black_box],
+            existing_tests: [none, partial, full_minus_scope], hint_level: [0, 1, 2]}
+    pass_threshold: 0.8
+    output_dir: tests/envloom_generated
+  reconstruct:                              # docs/19
+    enabled: true
+    knobs: {keep_docstring: [true, false], keep_tests_visible: [all, partial, none],
+            stub_style: [raise, pass, delete], hint_level: [0, 1, 2]}
+    constraints: {min_units: 1, max_units: 20, min_body_statements: 3}
   detect: {enabled: false}                  # test-only in v1
   imported: {enabled: true}
 
@@ -81,8 +108,9 @@ teacher:                                    # 07
   candidates_per_slot: 20
   novelty: {reuse: 1.0, new_variant: 1.3, new_repo: 1.6, unit_novelty: true}
   caps: {max_task_reuse: 4, max_repo_share: 0.25, window: 512, explore_floor: 0.10}
-  families_mix: {bugfix: 1.0}
-  holdout: {every_steps: 200, probes: 16, gap_tolerance_per_1k: 0.15, explore_gain: 0.25}
+  families_mix: null                        # null = derive from `goal` + repo eligibility; or e.g. {bugfix: 0.5, testwrite: 0.5}
+  holdout: {every_steps: 200, probes: 16, gap_tolerance_per_1k: 0.15, explore_gain: 0.25,
+            min_repos_for_repo_holdout: 5}  # fewer repos: hold out modules / unit subsets (D-33)
   prefetch: {per_repo: 4, lookahead_steps: 100, max_wait_s: 0}
   diversity: {same_repo: 0.3, same_module: 0.2, unit_overlap: 0.5}
 

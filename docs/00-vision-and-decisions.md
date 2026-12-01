@@ -33,13 +33,21 @@ is what `envloom` does.
 
 ## 3. Goals (v1)
 
-- G1. Onboard many Python repos into reusable asset pools, with a feasibility report and accept/reject step.
-- G2. One task family shipped end to end: **bug find-and-fix with doc-grounded hidden-only bugs** ([05](05-bugfix-family.md)), on a **family-agnostic core** ([04](04-family-interface.md)).
+- G1. Onboard 0 to hundreds of Python repos (public, private, local, or from a curated list) into reusable asset
+  pools, with a feasibility report and accept/reject step ([03](03-repo-onboarding.md), [17](17-extensibility-and-embedding.md)).
+- G2. Three task families end to end on a **family-agnostic core** ([04](04-family-interface.md)): **bug
+  find-and-fix** with doc-grounded hidden-only bugs ([05](05-bugfix-family.md)), **test writing** scored by
+  held-out mutation kill rate ([18](18-testwrite-family.md)), and **function reconstruction**
+  ([19](19-reconstruct-family.md)). The family mix follows the user's goal and each repo's eligibility.
 - G3. On-demand variant creation and online selection during training (teacher + difficulty model), learning from the trainer's rollouts.
 - G4. Easy integration: a ~10-line change in the user's training script for supported trainers; Harbor tasks as the interchange format.
 - G5. Offline mode: calibrate against reference models and export immutable packets (for evals and data vendors).
 - G6. Reproducibility: same seed + same event log + same LLM cache ⇒ identical decisions and identical task bytes.
 - G7. Quality: deterministic validation gates, anti-reward-hacking measures, reports, data card, human-review hook, cost dry-run.
+- G8. Embeddable: pluggable storage (local, S3-compatible), catalog (SQLite, PostgreSQL), sandbox backend, job
+  executor, event sinks and inference providers, with no vendor-specific code and no global mutable state, so
+  services can be built on top of envloom ([17](17-extensibility-and-embedding.md)).
+- G9. Batch generation: "N calibrated environments for model M now" as a single call, without a training session.
 
 ## 4. Non-goals (v1)
 
@@ -48,6 +56,8 @@ is what `envloom` does.
 - A UI. [LATER] — the API and reports must be rich enough for a UI to be added later.
 - A learned (neural/RL-trained) teacher policy. [LATER] — v1 uses a Bayesian bandit; logs are designed so a learned teacher can be trained later.
 - Hosted service. The tool runs entirely on the user's infrastructure.
+- Multi-tenant orchestration (many users/sessions, quotas, scheduling), UIs and billing. Services built on
+  envloom provide these; envloom provides the interfaces they need ([17 §1](17-extensibility-and-embedding.md)).
 
 ## 5. Decision log
 
@@ -114,7 +124,7 @@ Each entry: decision, reasoning, consequences. Cite by ID elsewhere.
   [LATER].
 
 <a id="d-06"></a>
-### D-06 Family-agnostic core built on units, compositions and knobs; v1 ships bug-fix only [DECIDED]
+### D-06 Family-agnostic core built on units, compositions and knobs [DECIDED] (v1 scope updated by D-35)
 - **Decision:** Every task family is a plugin that declares a **unit type**, a **variant space** (unit subsets ×
   knobs), a **materializer**, a **verifier with per-unit results**, and a **composition rule**. All adaptive
   machinery works on these abstractions. v1 ships the bug-fix family plus a **test-only** detection family to
@@ -273,3 +283,83 @@ resumable, cached runs. See [11](11-quality-and-reports.md).
   imports, tests and docs rewritten, and fresh git history.
 - **Why:** Reduces direct recall of upstream code by the policy; hides upstream history that would reveal fixes.
   Memorization is reduced, not eliminated (see [15](15-open-questions-and-risks.md)).
+- **Update (D-31):** default **on for public repos, off for private repos** (private code is unlikely to be in
+  pretraining data, and renaming makes the model less useful on the real codebase).
+
+<a id="d-25"></a>
+### D-25 Pluggable storage: local filesystem by default, any S3-compatible object store supported [DECIDED]
+- **Decision:** All workspace files and blobs go through a `Storage` interface built on `fsspec`. Defaults to the
+  local filesystem. S3-compatible stores (configurable endpoint URL) are supported in-tree. Other backends plug in
+  via `fsspec` protocols or entry points. Jobs work on a local, content-addressed working set synced to storage.
+- **Why:** Embedders and teams need shared, durable storage; tying envloom to a local disk would force forks.
+- **Consequences:** No module reads or writes workspace paths directly. Immutable content-addressed blobs; mutable
+  state lives in the catalog. See [17 §2.1](17-extensibility-and-embedding.md).
+
+<a id="d-26"></a>
+### D-26 Pluggable catalog: SQLite by default, PostgreSQL supported [DECIDED]
+- **Decision:** The catalog is implemented with SQLAlchemy Core behind a `Catalog` interface. SQLite (default) and
+  PostgreSQL are supported in-tree. Other SQL dialects or custom implementations plug in. Versioned migrations.
+- **Why:** SQLite is zero-ops for individuals; hundreds of repos and concurrent jobs need a server database.
+- **Consequences:** No raw SQL outside the catalog package; no dialect-specific features without a fallback.
+
+<a id="d-27"></a>
+### D-27 Pluggable sandbox backend for envloom's own container work [DECIDED]
+- **Decision:** Onboarding test runs, validation gates and offline calibration run containers through a
+  `SandboxBackend` interface. The default is Harbor with local Docker, and Harbor's cloud providers work through
+  config. Custom container platforms plug in.
+- **Consequences:** The `Runner` ([08 §5](08-api-and-integrations.md#runner)) and onboarding use this interface.
+
+<a id="d-28"></a>
+### D-28 Long operations are jobs with handles [DECIDED]
+- **Decision:** Onboarding, asset building, batch generation and calibration return a `JobHandle` (status,
+  progress events, result, cancel, wait) executed by a pluggable `JobExecutor` (in-process pool by default).
+- **Why:** These take minutes to hours; callers (scripts, services, agents) must be able to poll, stream and
+  cancel. Idempotent, resumable jobs can be retried by external executors.
+
+<a id="d-29"></a>
+### D-29 Event sinks for observability [DECIDED]
+- **Decision:** Every event (session records, job progress, gate results, model updates, costs) is published to
+  pluggable `EventSink`s: the JSONL log (system of record for replay), Python callbacks, OpenTelemetry (optional
+  extra). Delivery to non-log sinks is asynchronous and best-effort.
+- **Why:** Users and services need tracking, dashboards and analysis on top of envloom without patching it.
+
+<a id="d-30"></a>
+### D-30 Inference through OpenAI-compatible endpoints and LiteLLM slugs; no vendor-specific code [DECIDED]
+- **Decision:** Build-time LLM calls and calibration profiles accept any OpenAI-compatible base URL (hosted APIs,
+  gateways, self-hosted vLLM) or LiteLLM model slug, plus the Anthropic API. The default provider is OpenRouter.
+- **Why:** Users choose where inference runs; the tool must not assume one vendor.
+
+<a id="d-31"></a>
+### D-31 Repository sources, visibility and scale [DECIDED]
+- **Decision:** A workspace holds 0 to hundreds of repos from public git, private git (credentials from env or the
+  git credential helper, never stored), local paths, archives, or a **curated registry** of pre-vetted public repos
+  shipped with envloom. Each repo records `visibility: public | private`, which changes defaults (renaming, license
+  gating).
+- **Consequences:** Onboarding and asset building are parallel jobs; the teacher samples repos instead of scanning
+  all ([17 §3](17-extensibility-and-embedding.md)).
+
+<a id="d-32"></a>
+### D-32 Goals drive the family mix; repo eligibility constrains it [DECIDED]
+- **Decision:** Users choose a goal (`bug_fixing`, `test_writing`, `codebase_specialization`, `general`). envloom
+  maps it to family weights and applies per-repo eligibility from the onboarding profile (e.g. hidden-only bugfix
+  units need prose docs). Explicit `teacher.families_mix` overrides.
+- **Why:** Private repos often lack docs; "a model that knows our codebase" is a legitimate goal of its own.
+
+<a id="d-33"></a>
+### D-33 With few repos, hold out by module or unit subset instead of by repo [DECIDED]
+- **Decision:** When fewer than `teacher.holdout.min_repos_for_repo_holdout` (default 5) repos are active, the
+  overfitting detector ([07 §5](07-teacher-sampler.md#overfitting-detector)) holds out modules (or, failing that, a
+  unit subset) within repos. Novelty tiers then count new modules and new units instead of new repos.
+
+<a id="d-34"></a>
+### D-34 Usage modes: batch generation, online session, export; orchestration is out of scope [DECIDED]
+- **Decision:** envloom supports batch generation (`ws.generate`), online sessions, and export/import
+  ([17 §1](17-extensibility-and-embedding.md)). Multi-tenant orchestration is out of scope; in exchange envloom
+  has no global mutable state, so many workspaces and sessions can run side by side.
+
+<a id="d-35"></a>
+### D-35 v0.1 ships three families: bugfix, testwrite, reconstruct [DECIDED]
+- **Decision:** In addition to `bugfix`, v0.1 ships `testwrite` (mutation kill rate, [18](18-testwrite-family.md))
+  and `reconstruct` (re-implement removed functions, [19](19-reconstruct-family.md)). `detect` stays test-only.
+- **Why:** Both work without prose docs (private repos) and reuse onboarding and mutation infrastructure.
+  `reconstruct` serves codebase specialization, and three families exercise the family-agnostic core properly.

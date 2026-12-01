@@ -1,0 +1,105 @@
+# 17 — Extensibility, embedding and usage modes
+
+envloom is used in very different settings: a researcher on a laptop generating a few environments, a data vendor
+building packets for clients, and **services built on top of envloom** that onboard many repositories for many
+users and run training loops automatically. To serve all of them without forking, envloom keeps every
+infrastructure dependency behind a small interface with a local default, and contains **no vendor-specific code**.
+Decisions: [D-25](00-vision-and-decisions.md#d-25) to [D-34](00-vision-and-decisions.md#d-34).
+
+## 1. Usage modes [DECIDED]
+
+| Mode | Who | What they call | Model state |
+|---|---|---|---|
+| **Batch generation** | "Give me N environments for model M as it is now" | `ws.generate(profile, n, band, families, ...)` → calibrated tasks (and optionally a packet) | One fixed model; nothing evolves afterwards |
+| **Online session** | A training loop | `ws.session(...)` → `TaskSource.next_batch` / `report` / `advance` ([08](08-api-and-integrations.md)) | Policy versions advance during training |
+| **Export / import** | Data delivery, evals, other generators | `ws.export(spec)`, `ws.import_tasks(...)` | Snapshot |
+| **Embedded** | A service built on envloom | Any of the above through the Python API, with its own storage, catalog, sandbox, job executor and event sinks plugged in (§2) | Any |
+
+Batch generation is offline calibration ([13](13-evaluation-plan.md)) packaged as one call. It runs the teacher
+against a fixed profile until it has `n` tasks whose predicted pass rate lies in the band, within a budget.
+
+**Out of scope for envloom:** multi-tenant orchestration (many users and sessions, quotas, scheduling across
+customers), UIs, billing, and model training itself. envloom's guarantee in exchange: **no global mutable state**.
+Any number of workspaces and sessions can run in one process or across many processes, each configured
+independently. The only process-wide registry, task families, is read-only after start-up.
+
+## 2. Pluggable interfaces [DECIDED shape; DEFAULT implementations]
+
+Each interface is a `typing.Protocol` in the package, selected by config (`backends.*`, see
+[12](12-config-reference.md)) or passed as an object to `Workspace.open(...)`. Third parties register
+implementations through entry points (`envloom.storage`, `envloom.catalog`, `envloom.sandbox`, `envloom.executor`,
+`envloom.sinks`), like task families.
+
+| Interface | Responsibility | Default (in envloom) | Also supported in envloom | Embedders can plug in |
+|---|---|---|---|---|
+| **`Storage`** ([D-25](00-vision-and-decisions.md#d-25)) | Blobs and files of a workspace: repo sources, unit payloads, task directories, packets, LLM cache, event logs, snapshots | Local filesystem | Any **S3-compatible** object store (endpoint URL + credentials from env), via `fsspec` | Any `fsspec` protocol (GCS, Azure, …) or a custom implementation |
+| **`Catalog`** ([D-26](00-vision-and-decisions.md#d-26)) | Index and query over repos, units, variants, tasks, observations, exports | SQLite | **PostgreSQL** | Any SQL dialect via SQLAlchemy, or a custom implementation (e.g. a hosted SQLite-compatible service over HTTP) |
+| **`SandboxBackend`** ([D-27](00-vision-and-decisions.md#d-27)) | Running containers for envloom's own work: onboarding test runs, validation gates, offline calibration rollouts | Harbor + local Docker | Harbor's cloud environment providers | Custom container platforms |
+| **`JobExecutor`** ([D-28](00-vision-and-decisions.md#d-28)) | Running long operations (onboarding, asset building, batch generation, calibration) | In-process worker pool | — | External queues or workflow engines |
+| **`EventSink`** ([D-29](00-vision-and-decisions.md#d-29)) | Receiving every event (session events, job progress, gate results, model updates, costs) | JSONL event log (always on for sessions, needed for replay) | Python callbacks; OpenTelemetry (optional extra) | Webhooks, message buses, metrics systems |
+| **LLM / inference provider** ([D-30](00-vision-and-decisions.md#d-30)) | Build-time LLM calls and calibration rollouts | OpenRouter (OpenAI-compatible) | Any OpenAI-compatible endpoint (self-hosted vLLM, gateways, hosted inference APIs), Anthropic API, LiteLLM model slugs | Custom clients via the `LLMClient` protocol |
+
+### 2.1 Storage semantics
+- **Content-addressed blobs** (`blobs/<sha256>`) are immutable and written put-if-absent. Small **mutable metadata**
+  (e.g. a repo's status) lives in the catalog, not in storage, so object stores without atomic rename are safe.
+- **Local working set:** Docker and Harbor need real directories. Envloom materializes what a job needs into a local
+  cache directory (`resources.local_cache_dir`), keyed by content hash, and syncs results back to storage.
+  Cache eviction is LRU-bounded (`resources.local_cache_max_gb`).
+- Credentials are never stored by envloom. They come from environment variables or the storage library's standard
+  credential chain.
+
+### 2.2 Catalog semantics
+- The catalog is an **index**. Storage plus event logs remain sufficient to rebuild it (`envloom catalog rebuild`).
+- Schema migrations are versioned (Alembic) and run explicitly (`envloom catalog migrate`).
+- Writers use transactions. Session state stays single-writer per session ([01 §6](01-architecture.md#6-concurrency-and-process-model)).
+
+### 2.3 Jobs
+`ws.onboard(...)`, `ws.build_assets(...)`, `ws.generate(...)`, `ws.calibrate(...)` return a **`JobHandle`**
+(`job_id`, `status`, `progress`, `result()`, `cancel()`, `events()`), and do not block. `.wait()` gives blocking
+behavior for scripts. Jobs are idempotent and resumable ([09 §6](09-reproducibility-and-caching.md#resumability)),
+so an external executor may retry them safely.
+
+### 2.4 Events
+One typed event stream (the event-log records in [02 §4.7](02-concepts-and-data-model.md) plus job and gate events)
+fans out to all configured sinks. Sinks must not block the caller: delivery is asynchronous with a bounded buffer,
+and a failing sink is logged and does not fail the operation. The JSONL session log is the system of record for
+replay. Other sinks are best-effort.
+
+## 3. Repository sources and scale [DECIDED]
+
+- **0 to hundreds of repositories** per workspace. A user may bring none and pick from a curated list, bring a few,
+  or connect hundreds of private repositories.
+- **Source kinds:** public git URL, private git URL (credentials from env or the system git credential helper; never
+  stored), local path, archive, and **curated public repos** (a registry shipped with envloom of pre-vetted public
+  Python repositories with pinned refs, license info and expected feasibility. `envloom repos curated list|add`).
+- Each repo records **`visibility: public | private`**. It changes defaults: private code is unlikely to be
+  memorized by pretrained models, so fork renaming ([D-24](00-vision-and-decisions.md#d-24)) defaults off for
+  private repos, and license checks report rather than gate.
+- **Scale requirements:** onboarding and asset building run as parallel jobs. The catalog must handle 10⁵–10⁶ units
+  (Postgres recommended above ~100 repos). The teacher's candidate generation samples repos rather than scanning all
+  of them ([07 §6](07-teacher-sampler.md#6-candidate-generation)).
+
+## 4. Goals and family mix [DECIDED]
+
+Users state a **goal**, and envloom derives the task-family mix from the goal **and** from what each repo
+supports (its onboarding profile):
+
+| Goal | Intent | Default family weights (before repo eligibility) |
+|---|---|---|
+| `bug_fixing` | Better at finding and fixing bugs | bugfix 0.7, testwrite 0.15, reconstruct 0.15 |
+| `test_writing` | Better at writing strong tests | testwrite 0.7, bugfix 0.15, reconstruct 0.15 |
+| `codebase_specialization` | A model that knows *these* codebases | reconstruct 0.4, testwrite 0.3, bugfix 0.3 |
+| `general` | Broad SWE skill | equal weights over enabled families |
+
+**Repo eligibility** comes from the profile ([03 §3](03-repo-onboarding.md)). Hidden-only, doc-grounded bugfix units
+need prose docs (`api_doc_coverage`). Repos with little documentation, typical of private code, therefore get
+mostly visible-detectable bug units and a larger share of test writing and reconstruction. A family is skipped for a
+repo when its eligibility check fails; weights are renormalized per repo. Explicit `teacher.families_mix` overrides
+the goal.
+
+## 5. What embedders can rely on (stability contract)
+
+- Public Python API (`envloom.*` names listed in `__all__`), persisted schemas (`schemas/*.schema.json` with
+  `schema_version`), event types, and plugin protocols follow semantic versioning from v0.1. Breaking changes need
+  a major (pre-1.0: minor) version bump and a CHANGELOG entry.
+- Everything envloom stores is reachable through `Storage` and `Catalog`, never via hidden local paths.

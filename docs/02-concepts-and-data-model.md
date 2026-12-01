@@ -46,6 +46,11 @@ re-run with identical inputs it MUST produce the identical task ID ([09](09-repr
 
 ## 3. Workspace layout
 
+The layout below is a set of **keys inside the workspace's `Storage`** ([D-25](00-vision-and-decisions.md#d-25)),
+which is a local directory by default and may be an S3-compatible bucket prefix. The catalog lives in the
+configured `Catalog` backend ([D-26](00-vision-and-decisions.md#d-26)). `catalog.sqlite` appears in the
+workspace only with the default SQLite catalog.
+
 ```
 ws/
   envloom.yaml                    # workspace config (see 12-config-reference.md)
