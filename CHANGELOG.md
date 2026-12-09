@@ -56,6 +56,16 @@ All notable user-visible changes are documented here. The format follows
 - `envloom.gates` (build, leak scan, license, nop, oracle, run through the sandbox) and
   `envloom.materialize.pipeline.materialize_variant`, which materializes, runs common and family gates
   plus resources and determinism checks, and returns a `Task` record.
+- `reconstruct` task family (docs/19): removable-function units validated in the sandbox, knobs
+  `keep_docstring`, `keep_tests_visible`, `stub_style` (raise/pass/delete) and `hint_level`,
+  deterministic Harbor 0.27.0 tasks, and gates for oracle, nop, determinism, per-unit observability
+  and leaks.
+- `testwrite` task family (docs/18): held-out mutant units from any `MutantGenerator`, knobs `scope`,
+  `visibility` (white/black box), `existing_tests`, `hint_level` and `pass_threshold`, a verifier
+  with clean-run, brittleness (semantics-preserving rewrite) and mutant-kill stages, and family
+  gates. Both families register through the `envloom.families` entry points.
+- Tasks of both families ship as a thin overlay (`environment/overlay.json` plus whole replacement
+  files) on top of the repository base image instead of a full copy of the repository.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).
