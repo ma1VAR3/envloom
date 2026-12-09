@@ -17,6 +17,17 @@ in the catalog and summarized in reports.
 | `license` | License notices present in task tree | invalid |
 | family gates | e.g. bugfix per-unit observability ([05 §5](05-bugfix-family.md#5-family-specific-gates-at-materialization)) | invalid |
 
+Phase 1 implementation [DEFAULT] (`envloom.gates`, `envloom.materialize.pipeline`): gates emulate
+Harbor's flow through the `SandboxBackend` (base `/app` rebuilt from the clean fork, overlay applied,
+`solution/solve.py`, `tests/verify.py`; [04 §3a](04-family-interface.md#task-layout)). `leak_scan`
+reports a pattern only when it occurs more often than in the same file of the clean onboarded
+repository (a library may legitimately contain marker words), never flags image references in build
+metadata (`Dockerfile`, `overlay.json`), and also fails when a solution hunk's fixed text is already
+present. `determinism` materializes the spec a second time (same task ID) and runs the nop verifier
+twice (identical `units.json` without timings). `resources` uses the oracle run's duration.
+`wrong_solutions` is implemented as bugfix's `partial_oracle`; delete-the-body stubs are not yet
+checked. `GateResult.details_ref` carries a short explanation.
+
 ## 2. Anti-reward-hacking <a id="anti-hacking"></a>
 
 Defenses designed in (the bugfix verifier implements all of them):
