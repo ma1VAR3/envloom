@@ -23,6 +23,13 @@ models, with caching where available) ⇒ 250–1,000 rollouts/month. Levers: di
 rollouts, sequential stopping, step/context caps for calibration, small groups during calibration (4), start with 2
 repos, cache everything. Every experiment below has a cost estimate produced by `envloom cost` before it runs.
 
+**Cost model v0** [DEFAULT] ([11 §4.1](11-quality-and-reports.md#cost-dry-run)): per rollout, low = largest usage in
+the S3 smoke test (60K input / 5.6K output tokens), high = the S3 planning assumption (1.5M input / 25K output, no
+caching). With the packaged prices (2026-11-30, verify) that is ≈ $0.015–$0.14 per Qwen3.8-27B rollout and
+≈ $0.003–$0.16 per Haiku 5.5 rollout, so the $50 target buys ≥ 350 rollouts at the high end. Example:
+`envloom cost estimate --profile profiles/qwen3.8-27b.yaml --tasks 50 --rollouts 4 --budget 50` (≈ $2.9–$27.8).
+Re-measure on realistic bugfix variants in Phase 1 and update `cost_defaults.yaml`.
+
 ## 3. Experiments
 
 ### E0 — Pipeline correctness (free)

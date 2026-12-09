@@ -66,6 +66,15 @@ All notable user-visible changes are documented here. The format follows
   gates. Both families register through the `envloom.families` entry points.
 - Tasks of both families ship as a thin overlay (`environment/overlay.json` plus whole replacement
   files) on top of the repository base image instead of a full copy of the repository.
+- Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
+  onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
+  workspace summary, and task gate pass rates; written to workspace storage or local files.
+  CLI: `envloom report onboarding|assets|workspace|tasks` (JSON/JSONL inputs for now).
+- Cost dry-run v0: a packaged, dated price table (spike S3 prices, marked "verify") and token
+  assumptions, both overridable by file; estimates for rollouts (calibration or batch generation) and
+  build-time LLM roles with low/high ranges and checks against `llm.budget_usd` and a user budget;
+  `PricingRunnerCostEstimator` for `Runner.estimate_cost_usd`. CLI: `envloom cost estimate` (exits 1
+  when over budget).
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).
