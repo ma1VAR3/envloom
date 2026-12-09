@@ -1,0 +1,37 @@
+# Default assumptions of the cost dry-run (docs/11 §4, docs/13 §2). [DEFAULT]; override with a file
+# of the same shape (`envloom cost estimate --assumptions FILE`); mappings merge, lists replace.
+#
+# rollout_tokens: tokens per agent rollout as a low/high range.
+#   low  = the largest per-rollout usage measured in the spike S3 smoke test (2026-11-30, a trivially
+#          easy two-bug task). Real tasks are harder, so this is a floor, not a typical value.
+#   high = the S3 planning assumption: 50 steps with an average 30K-token prompt (~1.5M input tokens,
+#          ~25K output tokens), with no prompt caching.
+#   Replace both with measurements from realistic variants once Phase 1 calibration runs exist.
+# build_llm: build-time (Tier 1/2) LLM calls per candidate unit, per family and role (docs/10 §2).
+#   Token counts per call are rough estimates (verify against the LLM cache's recorded usage).
+schema_version: 1
+as_of: "2026-11-30"
+source: "docs/spikes/S3-models-and-pricing.md (smoke test and planning assumption)"
+rollout_tokens:
+  default:
+    low: {steps: 14, input_tokens: 60000, output_tokens: 5600, cached_input_fraction: 0.0}
+    high: {steps: 50, input_tokens: 1500000, output_tokens: 25000, cached_input_fraction: 0.0}
+  per_model:
+    qwen/qwen3.8-27b:
+      low: {steps: 14, input_tokens: 60000, output_tokens: 5600, cached_input_fraction: 0.0}
+    qwen/qwen3-14b:
+      low: {steps: 12, input_tokens: 32000, output_tokens: 3700, cached_input_fraction: 0.0}
+    anthropic/claude-haiku-5.5:
+      low: {steps: 7, input_tokens: 22000, output_tokens: 2000, cached_input_fraction: 0.0}
+build_llm:
+  bugfix:
+    # Two grounding judges from different model families, only for hidden-only candidates.
+    - {role: grounding_judges, tier: 1, model: anthropic/claude-haiku-5.5, unit_fraction: 0.5,
+       calls_low: 1, calls_high: 2, input_tokens: 4000, output_tokens: 500}
+    - {role: grounding_judges, tier: 1, model: qwen/qwen3.8-27b, unit_fraction: 0.5,
+       calls_low: 1, calls_high: 2, input_tokens: 4000, output_tokens: 500}
+    # Naturalization once per candidate unit (D-23); a retry after a failed equivalence check.
+    - {role: naturalize, tier: 1, model: anthropic/claude-sonnet-5.5, unit_fraction: 1.0,
+       calls_low: 1, calls_high: 2, input_tokens: 3000, output_tokens: 1000}
+  testwrite: []
+  reconstruct: []
