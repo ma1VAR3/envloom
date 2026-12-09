@@ -9,7 +9,7 @@ import pytest
 
 from envloom.families.base import Family, VariantConstraints
 from envloom.families.bugfix.config import BugfixConfig, BugfixKnobs
-from envloom.families.bugfix.materializer import MaterializeError, check_units
+from envloom.families.bugfix.materializer import MaterializeError, _edit, check_units
 from envloom.families.registry import clear_registry, get_family, load_entry_point_families
 from envloom.gates import LeakScanGate, NopGate, OracleGate, run_task_verifier
 from envloom.ids import make_task_id
@@ -186,7 +186,15 @@ def test_masked_units_are_dropped(pool: Pool, tmp_path: Path) -> None:
         and u.locus.qualname == "BoundedStack.__init__"
         and u.evidence["op"] == "drop_stmt"
     )
-    push = next(u for u in pool.validated() if u.locus and u.locus.qualname == "BoundedStack.push")
+    # The push bug must still read ``self.capacity`` so the broken ``__init__`` hides it; a push
+    # mutant that deletes the capacity check would make both units unobservable instead.
+    push = next(
+        u
+        for u in pool.validated()
+        if u.locus
+        and u.locus.qualname == "BoundedStack.push"
+        and "self.capacity" in str(_edit(u)["shipped"])
+    )
     spec = pool.spec([init, push])
     result = pool.family.materialize(spec, tmp_path / "t", pool.ctx)
     assert result.spec.unit_ids == (init.unit_id,)

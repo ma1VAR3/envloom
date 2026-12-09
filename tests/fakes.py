@@ -332,9 +332,9 @@ def minilib_profile(**update: object) -> RepoProfile:
             },
             "docs": {
                 "index_file": "indices/docs_index.jsonl",
-                "passages": 3,
-                "sources": ["markdown"],
-                "api_doc_coverage": 0.9,
+                "passages": 18,
+                "sources": ["docstrings", "markdown", "readme"],
+                "api_doc_coverage": 1.0,
             },
             "functions": {"index_file": "indices/function_index.json", "count": 11, "public": 11},
             "size": {"loc": 120, "files": 4, "modules": 4},

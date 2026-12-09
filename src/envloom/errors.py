@@ -5,6 +5,8 @@ catch the whole family with one ``except`` clause. Messages should say what went
 to do about it.
 """
 
+from envloom.schemas._base import InfraErrorKind
+
 
 class EnvloomError(Exception):
     """Base class for all envloom errors."""
@@ -52,3 +54,15 @@ class JobFailedError(EnvloomError):
 
 class SandboxError(EnvloomError):
     """A sandbox backend is misconfigured or unavailable."""
+
+
+class SandboxInfraError(SandboxError):
+    """A sandbox operation failed for infrastructure reasons (D-18).
+
+    Attributes:
+        kind: One of the fixed :data:`envloom.schemas._base.InfraErrorKind` values.
+    """
+
+    def __init__(self, kind: InfraErrorKind, message: str) -> None:
+        super().__init__(message)
+        self.kind: InfraErrorKind = kind
