@@ -39,15 +39,6 @@ All notable user-visible changes are documented here. The format follows
   shared by mutation-based families; `Family.eligible()`; `RepoProfile.visibility`; family contexts now
   expose storage-backed repo artifacts and the sandbox. `UnsafeLocalSandbox` for Docker-free tests
   only; the `minilib` fixture repository.
-- Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
-  onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
-  workspace summary, and task gate pass rates; written to workspace storage or local files.
-  CLI: `envloom report onboarding|assets|workspace|tasks` (JSON/JSONL inputs for now).
-- Cost dry-run v0: a packaged, dated price table (spike S3 prices, marked "verify") and token
-  assumptions, both overridable by file; estimates for rollouts (calibration or batch generation) and
-  build-time LLM roles with low/high ranges and checks against `llm.budget_usd` and a user budget;
-  `PricingRunnerCostEstimator` for `Runner.estimate_cost_usd`. CLI: `envloom cost estimate` (exits 1
-  when over budget).
 - `envloom.mutation`: `LibcstMutantGenerator` with the twelve bugfix operators (formatting-preserving,
   one function per mutant, content-hashed IDs), `semantic_rewrite` (deterministic
   semantics-preserving rewrites for decoys and the testwrite brittleness check), and helpers to apply
@@ -75,6 +66,15 @@ All notable user-visible changes are documented here. The format follows
   gates. Both families register through the `envloom.families` entry points.
 - Tasks of both families ship as a thin overlay (`environment/overlay.json` plus whole replacement
   files) on top of the repository base image instead of a full copy of the repository.
+- Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
+  onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
+  workspace summary, and task gate pass rates; written to workspace storage or local files.
+  CLI: `envloom report onboarding|assets|workspace|tasks` (JSON/JSONL inputs for now).
+- Cost dry-run v0: a packaged, dated price table (spike S3 prices, marked "verify") and token
+  assumptions, both overridable by file; estimates for rollouts (calibration or batch generation) and
+  build-time LLM roles with low/high ranges and checks against `llm.budget_usd` and a user budget;
+  `PricingRunnerCostEstimator` for `Runner.estimate_cost_usd`. CLI: `envloom cost estimate` (exits 1
+  when over budget).
 - `HarborSandbox` (backend kind `harbor`): content-addressed image builds, registry pulls and
   isolated sessions on local Docker (copy-in, no network by default, CPU/memory/pids limits, timeouts).
 - Sandbox lifecycle API: `SandboxBackend.start(SandboxSpec) -> SandboxSession` (`exec`, `put`, `get`,
