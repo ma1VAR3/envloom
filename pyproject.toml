@@ -66,6 +66,9 @@ postgres = [
     "psycopg[binary]>=3.2",
 ]
 
+[project.entry-points."envloom.families"]
+bugfix = "envloom.families.bugfix:Bugfix"
+
 [dependency-groups]
 dev = [
     "mypy>=1.11",
