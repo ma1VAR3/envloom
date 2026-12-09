@@ -39,6 +39,23 @@ All notable user-visible changes are documented here. The format follows
   shared by mutation-based families; `Family.eligible()`; `RepoProfile.visibility`; family contexts now
   expose storage-backed repo artifacts and the sandbox. `UnsafeLocalSandbox` for Docker-free tests
   only; the `minilib` fixture repository.
+- `envloom.mutation`: `LibcstMutantGenerator` with the twelve bugfix operators (formatting-preserving,
+  one function per mutant, content-hashed IDs), `semantic_rewrite` (deterministic
+  semantics-preserving rewrites for decoys and the testwrite brittleness check), and helpers to apply
+  mutants, locate/replace functions and write unified diffs.
+- The `bugfix` family (`envloom.families.bugfix.Bugfix`, entry point `bugfix`): resumable asset builds
+  (killing tests from covering tests in batched sandbox runs, visible/hidden classification, two-judge
+  doc grounding of hidden units, LLM naturalization with an equivalence check, decoy units, rejection
+  reasons), knobs `stated_count`/`hint_level`/`decoys`, masked-unit dropping, and deterministic Harbor
+  0.27.0 task directories with a separate no-network verifier writing `reward.txt`, `reward.json` and
+  `units.json`.
+- Thin task overlays: tasks carry only whole replacement files (`environment/overlay/`) plus an
+  `OverlayManifest` (`overlay.json`) on top of one base image per repository; the stdlib-only
+  `envloom.materialize.verifier_kit` (verifier, oracle patcher, `apply_overlay`, batched pytest runs)
+  is copied into tasks.
+- `envloom.gates` (build, leak scan, license, nop, oracle, run through the sandbox) and
+  `envloom.materialize.pipeline.materialize_variant`, which materializes, runs common and family gates
+  plus resources and determinism checks, and returns a `Task` record.
 - Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
   onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
   workspace summary, and task gate pass rates; written to workspace storage or local files.
