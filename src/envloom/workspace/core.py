@@ -43,6 +43,7 @@ from envloom.storage.cache import WorkingSetCache
 from envloom.storage.factory import is_local_location
 from envloom.workspace import ops
 from envloom.workspace.context import WorkspaceContext
+from envloom.workspace.credentials import WorkspaceCredentials
 
 __all__ = ["CONFIG_KEY", "ConfigInput", "Workspace"]
 
@@ -70,6 +71,21 @@ def _storage_ref(location: str, ref: BackendRef) -> BackendRef:
     if ref.kind == "local" and not is_local_location(location):
         return BackendRef(kind=location.split("://", 1)[0], options=ref.options)
     return ref
+
+
+def _catalog_options(
+    cfg: EnvloomConfig, credentials: WorkspaceCredentials | None
+) -> dict[str, Any]:
+    """Catalog factory options: the configured scope (only when set) plus per-workspace secrets."""
+    ref = cfg.backends.catalog
+    options: dict[str, Any] = {}
+    if ref.db_schema is not None:
+        options["db_schema"] = ref.db_schema
+    if ref.table_prefix:
+        options["table_prefix"] = ref.table_prefix
+    if credentials is not None:
+        options.update(credentials.catalog_options)
+    return options
 
 
 class Workspace:
@@ -119,6 +135,7 @@ class Workspace:
         executor: JobExecutor | None = None,
         sinks: Sequence[EventSink] = (),
         llm: LLMClient | None = None,
+        credentials: WorkspaceCredentials | None = None,
     ) -> Self:
         """Create a new workspace and migrate its catalog.
 
@@ -131,6 +148,8 @@ class Workspace:
             executor: Ready-made job executor (overrides ``backends.executor``).
             sinks: Extra event sinks besides those in ``backends.sinks``.
             llm: Ready-made LLM client (overrides the ``llm`` section).
+            credentials: Secrets for the storage and catalog built from ``backends.*``, for this
+                workspace only; never written to ``envloom.yaml`` (``docs/17`` §6 E-03).
 
         Raises:
             WorkspaceError: If a workspace already exists at ``location``.
@@ -139,13 +158,20 @@ class Workspace:
         cfg = _coerce_config(config)
         local_cache = WorkingSetCache.from_config(cfg.resources)
         if storage is None:
-            storage = build_storage(_storage_ref(loc, cfg.backends.storage), loc, local_cache)
+            storage = build_storage(
+                _storage_ref(loc, cfg.backends.storage),
+                loc,
+                local_cache,
+                secrets=credentials.storage_options if credentials else None,
+            )
         if storage.exists(CONFIG_KEY):
             raise WorkspaceError(f"a workspace already exists at {loc}; use Workspace.open")
         body = cfg.model_dump(mode="json", exclude={"workspace"})
         storage.write_bytes(CONFIG_KEY, yaml.safe_dump(body, sort_keys=True).encode("utf-8"))
         _log.info("initialized workspace at %s", storage.url)
-        return cls._assemble(loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm)
+        return cls._assemble(
+            loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm, credentials
+        )
 
     @classmethod
     def open(
@@ -159,6 +185,7 @@ class Workspace:
         executor: JobExecutor | None = None,
         sinks: Sequence[EventSink] = (),
         llm: LLMClient | None = None,
+        credentials: WorkspaceCredentials | None = None,
     ) -> Self:
         """Open an existing workspace; its ``envloom.yaml`` is merged with ``overrides``.
 
@@ -177,6 +204,7 @@ class Workspace:
                 _storage_ref(loc, boot.backends.storage),
                 loc,
                 WorkingSetCache.from_config(boot.resources),
+                secrets=credentials.storage_options if credentials else None,
             )
         if not storage.exists(CONFIG_KEY):
             raise WorkspaceError(f"no workspace at {loc} (missing {CONFIG_KEY}); run envloom init")
@@ -191,7 +219,9 @@ class Workspace:
         except ValidationError as exc:
             raise ConfigError(f"invalid configuration in {loc}:\n{exc}") from exc
         local_cache = WorkingSetCache.from_config(cfg.resources)
-        return cls._assemble(loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm)
+        return cls._assemble(
+            loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm, credentials
+        )
 
     @classmethod
     def _assemble(
@@ -205,9 +235,13 @@ class Workspace:
         executor: JobExecutor | None,
         sinks: Sequence[EventSink],
         llm: LLMClient | None,
+        credentials: WorkspaceCredentials | None = None,
     ) -> Self:
         if catalog is None:
-            catalog = build_catalog(expand_catalog_url(cfg.backends.catalog.url, location))
+            catalog = build_catalog(
+                expand_catalog_url(cfg.backends.catalog.url, location),
+                options=_catalog_options(cfg, credentials),
+            )
         catalog.migrate()
         configured = [build_sink(ref) for ref in cfg.backends.sinks]
         bus = AsyncEventBus([*configured, *sinks])

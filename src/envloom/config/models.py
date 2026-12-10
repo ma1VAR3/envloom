@@ -6,8 +6,9 @@ Defaults here are the normative defaults of the spec. Family-specific settings l
 """
 
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, field_validator, model_validator
 
 from envloom.schemas._base import Probability, Record
 
@@ -56,9 +57,33 @@ class BackendRef(Record):
 
 
 class CatalogBackendConfig(Record):
-    """Catalog location as a SQLAlchemy URL; ``{workspace}`` expands to the workspace (D-26)."""
+    """Catalog location as a SQLAlchemy URL; ``{workspace}`` expands to the workspace (D-26).
+
+    ``db_schema`` and ``table_prefix`` scope the catalog inside a shared database, so several
+    workspaces can use one database without interfering (``docs/17`` §6 E-03). The URL must not
+    carry a password: configuration is stored in ``envloom.yaml``. Pass passwords per workspace
+    through ``WorkspaceCredentials`` (or the driver's environment, e.g. ``PGPASSWORD``).
+    """
 
     url: str = "sqlite:///{workspace}/catalog.sqlite"
+    # Same patterns as envloom.catalog.tables (kept literal so config does not import SQLAlchemy).
+    db_schema: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_]{0,62}$")
+    table_prefix: str = Field(default="", pattern=r"^([a-z][a-z0-9_]{0,23})?$")
+
+    @field_validator("url")
+    @classmethod
+    def _no_password(cls, url: str) -> str:
+        try:
+            password = urlsplit(url).password
+        except ValueError:
+            password = None
+        if password:
+            raise ValueError(
+                "backends.catalog.url must not contain a password (it would be stored in "
+                "envloom.yaml); pass it per workspace via WorkspaceCredentials(catalog_options="
+                "{'password': ...}) or the driver's environment (e.g. PGPASSWORD)"
+            )
+        return url
 
 
 def _default_storage() -> BackendRef:
