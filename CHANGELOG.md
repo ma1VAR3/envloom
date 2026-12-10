@@ -122,6 +122,8 @@ All notable user-visible changes are documented here. The format follows
 - Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
   hold a batch until its total timeout).
 - Copies of read-only working-set trees are writable.
+- testwrite and reconstruct verifiers enforce the per-test timeout without `pytest-timeout`, like
+  the bugfix kit (looping agent code no longer holds the verifier until its total timeout).
 - The reconstruct verifier runs the onboarded suite files and continues past collection errors; one
   uncollectable module (e.g. missing submodule data) no longer turns every test into a regression.
 - Test runners no longer pass `-o pythonpath=…`, which crashes pytest < 8 on repositories without a

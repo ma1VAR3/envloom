@@ -19,6 +19,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,15 +36,55 @@ SCRUB_NAMES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py"})
 SCRUB_SUFFIXES = frozenset({".pth", ".so", ".pyd"})
 
 
-# Puts the import roots (argv[1], JSON, relative to the working directory) on sys.path, then runs
+# Puts the import roots (argv[2], JSON, relative to the working directory) on sys.path and, when
+# argv[1] > 0, enforces a per-test timeout with SIGALRM (images without pytest-timeout), then runs
 # pytest. ``-o pythonpath=`` would be simpler but crashes pytest < 8 when the repository has no
-# pytest ini section.
-_PYTEST_BOOT = (
-    "import json, os, sys\n"
-    "import pytest\n"
-    "sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[1])]\n"
-    "sys.exit(pytest.main(sys.argv[2:]))\n"
-)
+# pytest ini section. Same bootstrap as envloom.materialize.verifier_kit.
+_PYTEST_BOOT = """
+import json, os, signal, sys
+import pytest
+
+LIMIT = float(sys.argv[1])
+sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[2])]
+
+
+def _alarm(signum, frame):
+    raise TimeoutError(f"per-test timeout of {LIMIT:g}s exceeded")
+
+
+def _timed():
+    previous = signal.signal(signal.SIGALRM, _alarm)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class _Timeout:
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_setup(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_call(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_teardown(self, item):
+        yield from _timed()
+
+
+sys.exit(pytest.main(sys.argv[3:], plugins=[_Timeout()] if LIMIT > 0 else []))
+"""
+
+
+def _builtin_timeout(per_test_timeout_s: float) -> str:
+    """argv[1] of the bootstrap: the SIGALRM limit, or 0 when pytest-timeout handles it."""
+    if importlib.util.find_spec("pytest_timeout") is not None or not hasattr(signal, "SIGALRM"):
+        return "0"
+    return str(max(1.0, float(per_test_timeout_s)))
 
 
 def pytest_env() -> dict[str, str]:
@@ -104,6 +145,7 @@ def run_pytest(work: Path, targets: list[str], spec: dict[str, Any]) -> dict[str
         "-s",
         "-c",
         _PYTEST_BOOT,
+        _builtin_timeout(float(spec["per_test_timeout_s"])),
         json.dumps(str(spec["pythonpath"]).split()),
         "-q",
         "-p",

@@ -1,7 +1,10 @@
 """Shared helpers of the testwrite/reconstruct families and their verifier scripts."""
 
 import json
+import signal
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -286,3 +289,25 @@ def test_reconstruct_verifier_survives_uncollectable_modules(tmp_path: Path) -> 
     spec = {"pythonpath": ".", "per_test_timeout_s": 10, "total_timeout_s": 60}
     run = rverify.run_pytest(repo, ["tests"], spec)
     assert run["passed"] == {"tests/test_ok.py::test_ok"}
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="per-test timeout needs SIGALRM")
+@pytest.mark.parametrize("module", [rverify, tverify])
+def test_family_verifiers_time_out_looping_tests(
+    tmp_path: Path, module: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without pytest-timeout the bootstrap's SIGALRM plugin fails a hanging test after the limit.
+    monkeypatch.setattr(module, "_builtin_timeout", lambda _: "1")
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_loop.py").write_text(
+        "def test_loop():\n    while True:\n        pass\n\ndef test_ok():\n    pass\n"
+    )
+    spec = {"pythonpath": ".", "per_test_timeout_s": 1, "total_timeout_s": 60}
+    start = time.monotonic()
+    if module is rverify:
+        passed = module.run_pytest(repo, ["tests"], spec)["passed"]
+    else:
+        passed = module.run_pytest(repo, ["tests"], spec, 60.0, [])["passed"]
+    assert set(passed) == {"tests/test_loop.py::test_ok"}
+    assert time.monotonic() - start < 30
