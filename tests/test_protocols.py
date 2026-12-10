@@ -68,11 +68,11 @@ def test_protocols_are_implementable() -> None:
 
 def test_workspace_methods_are_explicit_stubs(tmp_path: Path) -> None:
     cfg = {"resources": {"local_cache_dir": str(tmp_path / "cache")}}
-    with Workspace.init(tmp_path / "ws", config=cfg) as ws:
-        with pytest.raises(NotImplementedError, match="Phase 3"):
-            ws.session("s", policy_version="step-0")
-        with pytest.raises(NotImplementedError, match="integration"):
-            ws.onboard(["x"])
+    with (
+        Workspace.init(tmp_path / "ws", config=cfg) as ws,
+        pytest.raises(NotImplementedError, match="Phase 3"),
+    ):
+        ws.session("s", policy_version="step-0")
 
 
 def test_cli_schemas_export(tmp_path: Path) -> None:

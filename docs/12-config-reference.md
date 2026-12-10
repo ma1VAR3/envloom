@@ -64,7 +64,7 @@ llm:                                        # see 10-llm-usage-tiers.md
   pricing: {}                               # {model_id: {input_per_mtok, output_per_mtok, cache_read_per_mtok}}
                                             # used when the provider reports no cost (OpenRouter does)
 
-families:
+families:                                   # full defaults: `envloom families config <name>`
   bugfix:
     enabled: true
     sources: {ast_mutation: true, llm_authored: false, history_revert: false}
@@ -72,6 +72,11 @@ families:
                 swap_args, exc_change, wrong_return, iter_change, fmt_change]
     allow_ungrounded_hidden: false          # D-17
     naturalize: {enabled: true, keep_raw_on_fail: false}
+    assets: {max_candidates_per_function: 6, max_units_per_function: 3, max_functions: null,
+             qualnames: null, decoys: true, batch_timeout_s: 600,
+             build_per_test_timeout_s: null, build_timeout_factor: 5.0, build_timeout_min_s: 10,
+             min_api_doc_coverage: 0.2}   # null: derived from the clean baseline run
+    interaction: {check: true, on_masked: drop}   # masked-unit check at materialization (05 §2)
     constraints: {min_units: 1, max_units: 60, max_hidden_fraction: 1.0, require_visible: 0}
     knobs:
       stated_count: [false, true]
@@ -79,20 +84,45 @@ families:
       decoys: [0, 1, 2]
     reward: {default_mode: binary, fraction_regression_penalty: 0.0, infra_error_reward: 0}
     size_presets: {XS: 1, S: 3, M: 6, L: 12, XL: 20, XXL: 30, XXXL: 40}
+    environment: {base_image: null, pip_install: []}
     verifier: {per_test_timeout_s: 60, total_timeout_s: 1200, cpus: 2, memory_mb: 4096}
-    agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096}
-    llm: {...}                              # per-role toggles, 10 §2
+    agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096, storage_mb: 10240,
+            network_mode: public, allowed_hosts: []}
+    llm: {...}                              # per-role toggles, 10 §2; grounding_judges and
+                                            # naturalize are on by default and need an API key
   testwrite:                                # docs/18
     enabled: true
+    operators: [...]                        # same twelve operators as bugfix
+    max_mutants_per_function: 5
+    min_units: 1
+    max_units: 200
     knobs: {scope: [function, class, module], visibility: [white_box, black_box],
             existing_tests: [none, partial, full_minus_scope], hint_level: [0, 1, 2]}
     pass_threshold: 0.8
-    output_dir: tests/envloom_generated
+    default_mode: fraction
+    output_dir: tests/generated
+    build_batch_size: 50
+    build_test_timeout_s: 300
+    build_per_test_timeout_s: null   # null: max(10 s, 5 x clean run of the covering tests), capped
+    build_workers: 4                 # validation containers at once
+    max_functions: null              # cap candidate functions per repo (deterministic sample)
+    verifier: {per_test_timeout_s: 60, total_timeout_s: 1200, min_mutant_timeout_s: 10,
+               fast_clean_run_s: 20, max_workers: 4, cpus: 2, memory_mb: 4096}
+    agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096, storage_mb: 10240}
   reconstruct:                              # docs/19
     enabled: true
+    include_dunders: false
     knobs: {keep_docstring: [true, false], keep_tests_visible: [all, partial, none],
             stub_style: [raise, pass, delete], hint_level: [0, 1, 2]}
-    constraints: {min_units: 1, max_units: 20, min_body_statements: 3}
+    constraints: {min_units: 1, max_units: 20, min_body_statements: 3, max_per_module: null}
+    reward: {default_mode: binary, infra_error_reward: 0}
+    build_batch_size: 50
+    build_test_timeout_s: 300
+    build_per_test_timeout_s: null   # null: max(10 s, 5 x clean run of the covering tests), capped
+    build_workers: 4                 # validation containers at once
+    max_functions: null              # cap candidate functions per repo (deterministic sample)
+    verifier: {per_test_timeout_s: 60, total_timeout_s: 1200, cpus: 2, memory_mb: 4096}
+    agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096, storage_mb: 10240}
   detect: {enabled: false}                  # test-only in v1
   imported: {enabled: true}
 

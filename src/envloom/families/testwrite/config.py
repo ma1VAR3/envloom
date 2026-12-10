@@ -111,7 +111,7 @@ class TestwriteConfig(Record):
     knobs: TestwriteKnobChoices = Field(default_factory=TestwriteKnobChoices)
     pass_threshold: Probability = 0.8
     """Default of the ``pass_threshold`` knob (binary reward mode)."""
-    output_dir: str = "tests/envloom_generated"
+    output_dir: str = "tests/generated"
     operators: list[str] = Field(default_factory=lambda: list(DEFAULT_OPERATORS))
     max_mutants_per_function: int = Field(default=5, ge=1)
     min_units: int = Field(default=1, ge=1)
@@ -124,6 +124,13 @@ class TestwriteConfig(Record):
     """Override the image tasks build ``FROM`` (default: the repository image)."""
     build_test_timeout_s: float = Field(default=300.0, gt=0)
     build_batch_size: int = Field(default=50, ge=1)
+    build_per_test_timeout_s: float | None = Field(default=None, gt=0)
+    """Per-test timeout while building units; ``None`` derives it from the clean run of the
+    covering tests (``max(10 s, 5 x clean time)``, capped at the verifier's per-test timeout)."""
+    build_workers: int = Field(default=4, ge=1)
+    """Validation containers running at once."""
+    max_functions: int | None = Field(default=None, ge=1)
+    """Limit the number of candidate functions per repository (sampled deterministically)."""
 
     @field_validator("output_dir")
     @classmethod

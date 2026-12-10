@@ -1,5 +1,6 @@
 """Tests for layout helpers, overlays, task files and batched test runs."""
 
+import base64
 import json
 import shutil
 from pathlib import Path
@@ -13,7 +14,12 @@ from envloom.materialize.layout import (
     pythonpath_for,
     ship_visible_tests,
 )
-from envloom.materialize.overlay import OverlayManifest, agent_tree, write_overlay
+from envloom.materialize.overlay import (
+    OverlayManifest,
+    agent_tree,
+    emulate_base_tree,
+    write_overlay,
+)
 from envloom.materialize.taskfiles import toml_value
 from envloom.materialize.testrun import TestRun, run_test_batch
 from envloom.sandbox.base import ExecRequest, ExecResult, ImageRef
@@ -121,6 +127,19 @@ def test_agent_tree_emulates_base_plus_overlay(tmp_path: Path) -> None:
     assert not (app / "README.md").exists()
     assert not (app / "tests/test_stack.py").exists()  # hidden-only test file removed
     assert "test_mean_empty" not in (app / "tests/test_mathutil.py").read_text()
+
+
+def test_emulated_base_tree_adds_install_generated_files(tmp_path: Path) -> None:
+    # The image build can write files (an install-time _version.py) that the stored fork lacks.
+    ctx = minilib_context(tmp_path / "ctx")
+    app = emulate_base_tree(ctx, MINILIB_REPO_ID, tmp_path / "plain")
+    assert not (app / "src/minilib/_version.py").exists()  # no base_generated: nothing added
+    generated = {"src/minilib/_version.py": base64.b64encode(b"version = '0.0.0'\n").decode()}
+    ctx.storage.write_bytes(
+        f"repos/{MINILIB_REPO_ID}/base/generated.json", json.dumps(generated).encode()
+    )
+    app = emulate_base_tree(ctx, MINILIB_REPO_ID, tmp_path / "app")
+    assert (app / "src/minilib/_version.py").read_bytes() == b"version = '0.0.0'\n"
 
 
 def test_toml_value() -> None:

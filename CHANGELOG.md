@@ -93,12 +93,70 @@ All notable user-visible changes are documented here. The format follows
   `curated:<name>` refs).
 - `RepoProfile.artifact_sha256` and image fields on `RepoProfile.env`.
 
-### Removed
-- `resources.docker_backend` (replaced by `backends.sandbox`).
+- Workspace operations: `Workspace.onboard` and `Workspace.build_assets` run as jobs,
+  `Workspace.eligibility`, `Workspace.sample_specs` (random valid variant specs until the teacher
+  lands) and `Workspace.materialize` (stores `tasks/<task_id>/`, records the task, publishes
+  `gate_result` and `materialized`/`materialize_failed` events). Pool summaries go to
+  `assets/<repo_id>/<family>/pool.json`.
+- CLI: `envloom onboard`, `envloom repos list|show|accept|reject|holdout|curated`,
+  `envloom assets build`, `envloom tasks sample|materialize|show`, `envloom families list|config`,
+  and `-w/--workspace` for `envloom report onboarding|assets|workspace`.
+- Installed families are found without a start-up call (entry points load on first lookup).
+- One verifier/oracle contract for all families: `solution/solve.sh` and `tests/verify.py` read
+  `ENVLOOM_APP_DIR`, `ENVLOOM_TESTS_DIR` and `ENVLOOM_LOG_DIR` (Harbor paths by default).
 
 ### Changed
+- testwrite and reconstruct build units through the shared verifier-kit batch runner (the separate
+  in-sandbox driver was removed): per-test timeouts derived from the clean run, parallel validation
+  containers (`build_workers`), and an optional `max_functions` cap.
+- One verifier harness (`envloom.gates.harness`) for every family: it emulates Harbor's separate
+  verifier container (only declared `artifacts` are uploaded) and checks overlay hashes; the
+  testwrite/reconstruct copy of the runner was removed.
+- `testwrite` writes agent tests to `tests/generated/` (was `tests/envloom_generated/`).
+- All families use the onboarding repo asset version (`envloom.onboarding.repo_asset_version`).
+- `WorkspaceContext.repo_image` returns the repo base image built by onboarding.
 - Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
   the direct Anthropic provider remains available.
+
+### Fixed
+- Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
+  hold a batch until its total timeout).
+- Copies of read-only working-set trees are writable.
+- Leak scans (bugfix, testwrite) compare hidden tests class-qualified, including methods inherited
+  within the module; same-named methods of other classes no longer fail valid tasks.
+- testwrite/reconstruct verifiers derive junit node IDs from `classname`, so unittest tests whose
+  methods live in a package base class are graded (every Python-Markdown test counted as a regression).
+- Build-time test runs stop at the first per-test timeout and report `timeout` (a looping candidate
+  no longer runs every covering test into the limit; it is rejected either way).
+- testwrite oracles only relocate killing tests that work from `output_dir`; units without such a
+  test are rejected at build time instead of producing invalid tasks.
+- testwrite and reconstruct verifiers enforce the per-test timeout without `pytest-timeout`, like
+  the bugfix kit (looping agent code no longer holds the verifier until its total timeout).
+- The reconstruct verifier runs the onboarded suite files and continues past collection errors; one
+  uncollectable module (e.g. missing submodule data) no longer turns every test into a regression.
+- Test runners no longer pass `-o pythonpath=…`, which crashes pytest < 8 on repositories without a
+  pytest ini section (every test of such a repo, e.g. tomlkit, failed on clean code).
+- Bugfix asset builds derive the per-test timeout from the clean baseline run (min 10 s) and reject
+  mutants whose tests hang instead of counting the hang as a kill (minilib default build: 490 s → 90 s).
+- The verifier kit and the reconstruct verifier run exactly the onboarded tests. Tests that are in the
+  same files but were never onboarded (e.g. thousands of stress parametrizations) are deselected, so
+  they no longer exceed the clean-run timeout.
+- Onboarding replaces symlinks in the fork with copies of their in-tree targets, or drops them.
+  Storage drops symlinks, so the stored fork hashed differently and every env image rebuild
+  was rejected.
+- Gate emulation adds the files the repo base image build writes under `/app` (e.g. an
+  install-time `_version.py`, recorded as `base/generated.json`). Version-check tests no longer
+  fail the oracle gates.
+- testwrite withholding removes an inherited test from the base class that defines it, as
+  onboarding does for hidden tests. Mixin tests (dateutil's `TzFoldMixin`) no longer leak.
+- Test groups put an overriding test method in the group of the base definition it overrides.
+  Hiding only the override left the node ID collecting the base method (pyparsing's packrat
+  test classes), which failed the bugfix leak gate.
+- testwrite oracle files drop unittest `runTest` methods that are not oracle tests. pytest
+  collects them, so they ran in the oracle's clean run.
+
+### Removed
+- `resources.docker_backend` (replaced by `backends.sandbox`).
 
 ## [0.0.1] - 2026-11-30
 

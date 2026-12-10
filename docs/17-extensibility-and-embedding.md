@@ -170,3 +170,45 @@ the goal.
   `schema_version`), event types, and plugin protocols follow semantic versioning from v0.1. Breaking changes need
   a major (pre-1.0: minor) version bump and a CHANGELOG entry.
 - Everything envloom stores is reachable through `Storage` and `Catalog`, never via hidden local paths.
+
+## 6. Requirements from embedding services, by phase [DEFAULT]
+
+Services built on envloom (a training platform that runs the session loop, its dashboards, its evaluation
+pipeline) need the following. Each item is generic; none names a vendor. Multi-tenancy, training, evaluation as a
+product, UIs and metrics stay outside envloom; envloom supplies the building blocks.
+
+**Already delivered in Phase 1:** sandbox lifecycle with explicit network/resource fields and a network self-test
+(§2.1a); one repo base image plus a thin whole-file overlay per task (`overlay.json`, [04 §3a](04-family-interface.md));
+the fixed `infra_error_kind` list ([02](02-concepts-and-data-model.md)); callback and JSONL event sinks covering jobs and
+gates (§2.4); a verifier contract that does not depend on Harbor (`tests/verify.py` reads `ENVLOOM_APP_DIR`,
+`ENVLOOM_TESTS_DIR`, `ENVLOOM_LOG_DIR`, `ENVLOOM_BASE_DIR`; outputs `reward.txt` and `units.json`); per-family repo
+eligibility as data (`Workspace.eligibility`, `envloom repos show`); family config schemas
+(`envloom families config --schema`).
+
+| ID | Requirement | Phase |
+|---|---|---|
+| E-01 | `envloom.sim` is public and documented: seeded simulated students with a configurable learning curve take task handles or variant specs and return `RolloutResult`s with per-unit outcomes. | 2 |
+| E-02 | A ready workspace without Docker or onboarding: a synthetic asset pool (units with features, stub tasks) that sessions, the difficulty model and the teacher run on. | 2 |
+| E-03 | Per-workspace scoping: storage under a prefix and catalog under a schema/table prefix per workspace; credentials passed per workspace, never process-wide; a test runs two workspaces in one process (D-34). | 2 |
+| E-04 | The workspace-level difficulty prior never crosses workspaces unless explicitly imported. A later prior export/import file is keyed by base model and harness and holds no per-repo or per-unit data. | 2 (export: later) |
+| E-05 | Sessions resume after the owning process dies, from storage only (latest snapshot + event-log tail). | 3 |
+| E-06 | A single-writer lease per session (catalog row with holder, expiry and heartbeat); a second writer fails with a clear error until the lease expires or is released. | 3 |
+| E-07 | `session.status()` returns versioned JSON (schema published): current ability with interval, predicted vs observed pass rates, zero-variance share, coverage, holdout gap, prefetch state, counts. | 3 |
+| E-08 | Pause, resume and stop, plus session budgets (`max_rollouts`, `max_cost_usd`); hitting a budget emits an event and stops proposing tasks. | 3 |
+| E-09 | `next_batch` never blocks on materialization when asked not to (`timeout=0` returns what is ready) and signals an empty buffer explicitly (return value and event). | 3 |
+| E-10 | Teacher settings (band, family mix, group size) can change mid-session as a logged event; replay stays valid. | 3 |
+| E-11 | `trajectory_ref` convention: a URI, by default `trajectories/<session_id>/<rollout_id>.json` in workspace storage, in one documented trajectory format; external URIs are passed through untouched. Token-level data (token ids, logprobs) stays outside envloom. | 3 |
+| E-12 | Per-rollout verifier `signals` (tamper indicators etc.) are carried into `rollout_reported` events. | 3 |
+| E-13 | The runner executes one rollout against an OpenAI-compatible endpoint and returns a `RolloutResult` and a trajectory ([08 §5](08-api-and-integrations.md#runner)). | 3 |
+| E-14 | Cost and time estimate for a planned session as an API call (rollouts, materialization CPU). | 3 |
+| E-15 | Machine-readable descriptions (title, help, range, default) of goals, families, knobs and config keys, so forms can be generated. | 3 |
+| E-16 | Reserved tasks and units: tasks in an exported packet (and their units) can be marked reserved; the teacher never proposes them or variants sharing their exclusivity keys for training. | 4 |
+| E-17 | `predict()` for every task of a packet at a given policy version. | 4 |
+| E-18 | Tasks can reference a pullable repo base image by digest; repo base images can be pushed to a registry with the digest recorded in the profile ([Q-11](15-open-questions-and-risks.md)). | 4 |
+| E-19 | The curated registry as an API, with downloadable prebuilt asset-pool bundles. | 4 |
+| E-20 | Private-repo credentials can be supplied by a callback; they are never stored or logged. | 4 |
+| E-21 | Trainer adapters accept an externally owned session. | 4 |
+| E-22 | S3-compatible stores without atomic rename are tested (write-once keys; no rename-based commits). | 2 |
+
+Parked: non-repository sources and single-step tasks without a sandbox (a neutral "source" concept, verifiers that
+are not test suites). Recorded so the core vocabulary does not grow new repo-only assumptions.

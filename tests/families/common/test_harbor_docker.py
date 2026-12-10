@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from envloom.families._common.repo import load_indices, read_tree, repo_asset_version
-from envloom.families._common.units import base_tree
+from envloom.families._common.repo import repo_asset_version
 from envloom.families.base import Family
 from envloom.families.reconstruct import ReconstructFamily
 from envloom.families.testwrite import TestwriteFamily
+from envloom.materialize.overlay import emulate_base_tree
 from envloom.schemas.variant import VariantSpec
 from tests.fakes import MINILIB_REPO_ID, FixtureContext, minilib_context, minilib_profile
 from tests.families.testwrite.fakegen import FakeMutantGenerator
@@ -28,11 +28,7 @@ BASE_TAG = "envloom-test/minilib-base:local"
 
 def _build_base_image(ctx: FixtureContext, workdir: Path) -> str:
     """Stand-in for the onboarding base image: python + pytest + the fork without hidden tests."""
-    tree = base_tree(read_tree(ctx.repo_dir(MINILIB_REPO_ID)), load_indices(ctx, MINILIB_REPO_ID))
-    for rel, (data, _) in tree.items():
-        dst = workdir / "app" / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(data)
+    emulate_base_tree(ctx, MINILIB_REPO_ID, workdir / "app")
     (workdir / "Dockerfile").write_text(
         "FROM python:3.12-slim\n"
         "RUN pip install --no-cache-dir pytest==8.4.1\n"

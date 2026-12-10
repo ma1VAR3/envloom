@@ -1,32 +1,33 @@
 """Run batches of pytest jobs on modified copies of a repository through ``ctx.sandbox``.
 
 Used at asset-build time to find killing tests (stubbed functions, mutants) and to validate
-semantics-preserving rewrites. Repository code only ever runs inside the sandbox.
+semantics-preserving rewrites. A thin adapter over the family-agnostic
+:func:`envloom.materialize.testrun.run_test_batch` (the verifier kit's batch mode), so every family
+shares one runner: per-test timeouts without ``pytest-timeout``, import roots set without
+``-o pythonpath``, junit parsing. Repository code only ever runs inside the sandbox.
 """
 
-import json
+import math
 import tempfile
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from importlib.resources import files
 from pathlib import Path
 
 from envloom.families._common.repo import Tree
 from envloom.families.base import BuildContext
-from envloom.sandbox.base import ExecRequest
+from envloom.materialize.testrun import RunOutcome, TestRun, derived_test_timeout, run_test_batch
 
-__all__ = ["PytestJob", "PytestJobResult", "run_pytest_jobs"]
-
-_RUN_DIR = ".envloom_run"
+__all__ = ["PytestJob", "PytestJobResult", "run_jobs_after_baseline", "run_pytest_jobs"]
 
 
 @dataclass(frozen=True, slots=True)
 class PytestJob:
-    """Replace ``files`` (text, or ``None`` to delete) and run ``tests`` (node IDs)."""
+    """Replace ``files`` (whole-file text) and run ``tests`` (node IDs)."""
 
     job_id: str
     tests: tuple[str, ...]
-    files: Mapping[str, str | None] = field(default_factory=dict)
+    files: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +55,22 @@ def _write_tree(tree: Tree, root: Path) -> None:
         dst.write_bytes(data)
 
 
+def _result(job: PytestJob, out: RunOutcome, hang_threshold_s: float) -> PytestJobResult:
+    failing = out.failing()
+    # A per-test timeout reports the test as failed; a failing run that reaches the threshold
+    # contains a hang, which is not a valid kill.
+    hung = bool(failing) and out.duration_s >= hang_threshold_s
+    return PytestJobResult(
+        job_id=job.job_id,
+        passed=frozenset(t for t, o in out.outcomes.items() if o in ("passed", "skipped")),
+        failed=tuple(failing),
+        exit_code=out.exit_code if out.status == "ok" else None,
+        timed_out=out.status == "timeout" or hung,
+        collection_errors=out.import_failure,
+        duration_s=out.duration_s,
+    )
+
+
 def run_pytest_jobs(
     ctx: BuildContext,
     repo_id: str,
@@ -62,75 +79,112 @@ def run_pytest_jobs(
     *,
     pythonpath: Sequence[str],
     timeout_s: float,
+    per_test_timeout_s: float = 60.0,
+    hang_threshold_s: float = math.inf,
     batch_size: int = 50,
+    workers: int = 1,
     cpus: int = 2,
     memory_mb: int = 4096,
 ) -> dict[str, PytestJobResult]:
     """Run ``jobs`` against ``tree`` in the repository image, ``batch_size`` jobs per container.
 
-    A batch whose container fails, times out or reports an infrastructure error yields results
-    with ``exit_code=None`` for each of its jobs; callers treat them as rejections.
+    Args:
+        ctx: Build context (sandbox, image, scratch space).
+        repo_id: Repository whose image runs the tests.
+        tree: Repository tree the jobs modify.
+        jobs: Jobs with unique IDs.
+        pythonpath: Import roots relative to the repository root.
+        timeout_s: Timeout of one job's pytest invocation.
+        per_test_timeout_s: Per-test timeout.
+        hang_threshold_s: A failing job at least this long counts as timed out.
+        batch_size: Jobs per sandbox call.
+        workers: Sandbox calls in flight at once.
+        cpus: CPU limit per container.
+        memory_mb: Memory limit per container.
+
+    Returns:
+        Results by job ID. A batch whose container fails yields ``exit_code=None`` for each of
+        its jobs; callers treat them as rejections.
     """
-    driver = files("envloom.families._common").joinpath("_driver.py").read_text(encoding="utf-8")
     image = ctx.repo_image(repo_id)
+    by_id = {j.job_id: j for j in jobs}
+    if len(by_id) != len(jobs):
+        raise ValueError("job ids must be unique")
+    batches = [list(jobs[i : i + batch_size]) for i in range(0, len(jobs), batch_size)]
     results: dict[str, PytestJobResult] = {}
-    for start in range(0, len(jobs), batch_size):
-        batch = list(jobs[start : start + batch_size])
-        with tempfile.TemporaryDirectory(dir=ctx.scratch_dir) as tmp:
-            work = Path(tmp) / "work"
-            out = Path(tmp) / "out"
-            _write_tree(tree, work)
-            run = work / _RUN_DIR
-            run.mkdir(parents=True, exist_ok=True)
-            (run / "driver.py").write_text(driver, encoding="utf-8")
-            payload = {
-                "pythonpath": " ".join(pythonpath),
-                "timeout_s": timeout_s,
-                "jobs": [
-                    {"id": j.job_id, "tests": list(j.tests), "files": dict(j.files)} for j in batch
-                ],
-            }
-            (run / "jobs.json").write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-            res = ctx.sandbox.exec(
-                ExecRequest(
-                    image=image,
-                    command=[
-                        "python",
-                        "-I",
-                        f"{_RUN_DIR}/driver.py",
-                        f"{_RUN_DIR}/jobs.json",
-                        f"{_RUN_DIR}/results.json",
-                    ],
-                    workdir=work,
-                    collect=[f"{_RUN_DIR}/results.json"],
-                    out_dir=out,
-                    timeout_s=timeout_s * len(batch) + 120.0,
-                    cpus=cpus,
-                    memory_mb=memory_mb,
-                )
+    with tempfile.TemporaryDirectory(dir=ctx.scratch_dir) as tmp:
+        root = Path(tmp)
+        _write_tree(tree, root / "repo")
+
+        def run(batch: list[PytestJob]) -> dict[str, RunOutcome]:
+            return run_test_batch(
+                ctx.sandbox,
+                image,
+                root / "repo",
+                [TestRun(j.job_id, j.tests, dict(j.files)) for j in batch],
+                pythonpath=pythonpath,
+                scratch=root,
+                per_test_timeout_s=per_test_timeout_s,
+                total_timeout_s=timeout_s,
+                cpus=cpus,
+                memory_mb=memory_mb,
             )
-            result_file = out / _RUN_DIR / "results.json"
-            if res.infra_error or res.timed_out or not result_file.exists():
-                ctx.logger.warning(
-                    "pytest batch failed (infra=%s, timed_out=%s, exit=%s): %s",
-                    res.infra_error,
-                    res.timed_out,
-                    res.exit_code,
-                    res.stderr[-500:],
-                )
-                for j in batch:
-                    results[j.job_id] = PytestJobResult(
-                        j.job_id, frozenset(), j.tests, None, res.timed_out, False, 0.0
-                    )
-                continue
-            for raw in json.loads(result_file.read_text(encoding="utf-8")):
-                results[raw["id"]] = PytestJobResult(
-                    job_id=raw["id"],
-                    passed=frozenset(raw["passed"]),
-                    failed=tuple(raw["failed"]),
-                    exit_code=raw["exit_code"],
-                    timed_out=bool(raw["timed_out"]),
-                    collection_errors=bool(raw["collection_errors"]),
-                    duration_s=float(raw["duration_s"]),
-                )
+
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            for batch, outcomes in zip(batches, pool.map(run, batches), strict=True):
+                for job in batch:
+                    out = outcomes[job.job_id]
+                    if out.status == "infra":
+                        ctx.logger.warning("pytest batch failed: %s", out.tail[-500:])
+                    results[job.job_id] = _result(job, out, hang_threshold_s)
     return results
+
+
+def run_jobs_after_baseline(
+    ctx: BuildContext,
+    repo_id: str,
+    tree: Tree,
+    baseline: PytestJob,
+    jobs: Sequence[PytestJob],
+    *,
+    pythonpath: Sequence[str],
+    timeout_s: float,
+    per_test_cap_s: float,
+    per_test_timeout_s: float | None = None,
+    batch_size: int = 50,
+    workers: int = 1,
+    cpus: int = 2,
+    memory_mb: int = 4096,
+) -> dict[str, PytestJobResult]:
+    """Run the clean ``baseline`` first, then ``jobs`` with a timeout derived from it.
+
+    Without an explicit ``per_test_timeout_s`` the per-test limit is
+    :func:`~envloom.materialize.testrun.derived_test_timeout` of the baseline duration, so
+    looping modifications cost seconds instead of the verifier's limit per test. A failing job
+    that reaches the limit (or five times the baseline) is reported as timed out.
+    """
+
+    def run(
+        batch: Sequence[PytestJob], per_test: float, hang: float = math.inf
+    ) -> dict[str, PytestJobResult]:
+        return run_pytest_jobs(
+            ctx,
+            repo_id,
+            tree,
+            batch,
+            pythonpath=pythonpath,
+            timeout_s=timeout_s,
+            per_test_timeout_s=per_test,
+            hang_threshold_s=hang,
+            batch_size=batch_size,
+            workers=workers,
+            cpus=cpus,
+            memory_mb=memory_mb,
+        )
+
+    clean = run([baseline], per_test_cap_s)
+    clean_s = clean[baseline.job_id].duration_s
+    limit = per_test_timeout_s or derived_test_timeout(clean_s, per_test_cap_s)
+    ctx.logger.info("build-time per-test timeout %.1f s for %s", limit, repo_id)
+    rest = run(jobs, limit, max(limit, 5.0 * clean_s))
+    return {**clean, **rest}

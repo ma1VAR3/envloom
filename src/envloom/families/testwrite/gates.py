@@ -1,21 +1,20 @@
 """Family gates of ``testwrite`` (``docs/18`` §5). Verifier runs go through ``ctx.sandbox``."""
 
-import re
 import tempfile
 import time
 from pathlib import Path
 
-from envloom.families._common.localrun import (
+from envloom.families._common.gating import (
     comparable,
-    emulate_container,
     forbidden_paths,
     gate_result,
     load_task_spec,
-    run_task_verifier,
     scan_tree_for,
 )
 from envloom.families._common.repo import node_file, node_function
 from envloom.families.base import GateContext
+from envloom.gates.harness import emulate_app, run_task_verifier
+from envloom.materialize.layout import defined_tests
 from envloom.schemas.task import GateResult
 
 __all__ = [
@@ -36,7 +35,7 @@ class OracleGate:
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
         """Run the verifier on the oracle tests."""
         start = time.monotonic()
-        run = run_task_verifier(task_dir, ctx, with_solution=True)
+        run = run_task_verifier(task_dir, ctx, oracle=True)
         out = run.output
         if out is None:
             return gate_result(self.name, False, start, run.error)
@@ -60,7 +59,7 @@ class NopGate:
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
         """Run the verifier on the untouched agent tree."""
         start = time.monotonic()
-        run = run_task_verifier(task_dir, ctx, with_solution=False)
+        run = run_task_verifier(task_dir, ctx, oracle=False)
         out = run.output
         if out is None:
             return gate_result(self.name, False, start, run.error)
@@ -86,7 +85,7 @@ class DeterminismGate:
         for solution in (False, True):
             seen = []
             for _ in range(self.repeats):
-                out = run_task_verifier(task_dir, ctx, with_solution=solution).output
+                out = run_task_verifier(task_dir, ctx, oracle=solution).output
                 if out is None:
                     return gate_result(self.name, False, start, "verifier produced no output")
                 seen.append(comparable(out))
@@ -104,7 +103,7 @@ class RewriteGate:
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
         """Run the oracle and check the brittleness gate did not fire."""
         start = time.monotonic()
-        out = run_task_verifier(task_dir, ctx, with_solution=True).output
+        out = run_task_verifier(task_dir, ctx, oracle=True).output
         if out is None:
             return gate_result(self.name, False, start, "verifier produced no output")
         gate = out.signals.get("gate_failed")
@@ -122,7 +121,7 @@ class BudgetGate:
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
         """Time an oracle verifier run."""
         start = time.monotonic()
-        out = run_task_verifier(task_dir, ctx, with_solution=True).output
+        out = run_task_verifier(task_dir, ctx, oracle=True).output
         if out is None:
             return gate_result(self.name, False, start, "verifier produced no output")
         budget = float(load_task_spec(task_dir)["total_timeout_s"]) / self.margin
@@ -145,16 +144,20 @@ class LeakScanGate:
         needles = {f"unit id {u['unit_id']}": u["unit_id"] for u in spec["units"]}
         blackbox = "AS impl" in (task_dir / "environment" / "Dockerfile").read_text("utf-8")
         with tempfile.TemporaryDirectory(dir=ctx.scratch_dir) as tmp:
-            app = emulate_container(task_dir, ctx, "environment", Path(tmp) / "app")
+            app = emulate_app(task_dir, ctx, "environment", Path(tmp) / "app")
             problems = forbidden_paths(app, "app")
             problems += forbidden_paths(task_dir / "environment", "environment")
             problems += [f"app/{p}" for p in scan_tree_for(app, needles)]
+            defined: dict[str, set[tuple[str, ...]]] = {}
             for nid in spec["withheld_tests"]:
-                file, func = node_file(nid), node_function(nid)[-1]
+                file, qual = node_file(nid), node_function(nid)
                 path = app / file
-                pattern = re.compile(rf"^\s*def {re.escape(func)}\(", re.M)
-                if path.is_file() and pattern.search(path.read_text("utf-8", errors="replace")):
-                    problems.append(f"{file}: withheld test {func}")
+                if file not in defined:
+                    text = path.read_text("utf-8", errors="replace") if path.is_file() else ""
+                    defined[file] = defined_tests(text)
+                # Class-qualified: other classes may define a method with the same name.
+                if qual in defined[file]:
+                    problems.append(f"{file}: withheld test {'::'.join(qual)}")
             if blackbox:
                 problems += [
                     f"black-box source {f}" for f in spec["rewrite_files"] if (app / f).exists()

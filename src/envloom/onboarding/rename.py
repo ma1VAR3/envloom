@@ -19,6 +19,7 @@ module references (``getattr(obj, "attr")``). The post-rename test run catches t
 """
 
 import logging
+import os
 import re
 import shutil
 from collections.abc import Mapping
@@ -29,7 +30,14 @@ import libcst as cst
 
 from envloom.onboarding.layout import ProjectLayout
 
-__all__ = ["RenameResult", "fork_namespace", "plan_rename", "rename_text", "rename_tree"]
+__all__ = [
+    "RenameResult",
+    "fork_namespace",
+    "plan_rename",
+    "rename_text",
+    "rename_tree",
+    "resolve_symlinks",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -317,6 +325,37 @@ class RenameResult:
     removed: list[str] = field(default_factory=list)
 
 
+def resolve_symlinks(root: Path) -> list[str]:
+    """Replace every symlink under ``root`` by a copy of its target, or drop it.
+
+    Storage keeps regular files only, so a tree with symlinks would hash (and build) differently
+    from its stored copy. A link to a regular file inside ``root`` becomes a copy of that file;
+    links to directories, to anything outside ``root`` and dangling links are removed.
+
+    Returns:
+        The removed links (relative POSIX paths), sorted.
+    """
+    base = root.resolve()
+    links: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(base):  # does not follow directory links
+        here = Path(dirpath)
+        links += [here / n for n in dirnames + filenames if (here / n).is_symlink()]
+    targets: dict[Path, Path | None] = {}
+    for link in links:
+        target = link.resolve()
+        inside = target == base or base in target.parents
+        targets[link] = target if inside and target.is_file() else None
+    dropped: list[str] = []
+    for link, source in sorted(targets.items(), key=lambda kv: kv[0]):
+        data = source.read_bytes() if source is not None else None
+        link.unlink()
+        if data is None:
+            dropped.append(link.relative_to(base).as_posix())
+        else:
+            link.write_bytes(data)
+    return sorted(dropped)
+
+
 def rename_tree(
     src: Path,
     dest: Path,
@@ -332,10 +371,12 @@ def rename_tree(
         rename_map: Old → new top-level import names (from :func:`plan_rename`).
     """
     shutil.copytree(src, dest, symlinks=True)
+    dropped_links = resolve_symlinks(dest)
     names = dict(rename_map)
     primary_new = names.get(layout.primary, layout.primary)
     dist_names = {layout.dist_name: primary_new} if names and layout.dist_name not in names else {}
     result = RenameResult(namespace=primary_new, rename_map={**names, **dist_names})
+    result.removed.extend(dropped_links)
     for rel in _PROVENANCE:
         target = dest / rel
         if target.is_dir() and not target.is_symlink():

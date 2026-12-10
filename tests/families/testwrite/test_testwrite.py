@@ -1,6 +1,6 @@
 """Exit criteria and behavior of the testwrite family on minilib (UnsafeLocalSandbox)."""
 
-import importlib.util
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 
 from envloom.errors import EnvloomError
-from envloom.families._common.localrun import run_task_verifier
 from envloom.families.base import Family
 from envloom.families.composition import FractionRule
 from envloom.families.testwrite import TestwriteFamily
 from envloom.families.testwrite.assets import default_generator
 from envloom.families.testwrite.family import ThresholdFractionRule
 from envloom.families.testwrite.materialize import scope_target
+from envloom.gates.harness import run_task_verifier
 from envloom.ids import make_task_id
 from envloom.schemas.unit import Unit
 from envloom.schemas.verifier import VerifierOutput
@@ -75,15 +75,15 @@ def test_wrong():
 
 def _agent_writes(text: str) -> Callable[[Path], None]:
     def edit(app: Path) -> None:
-        path = app / "tests/envloom_generated/test_agent.py"
+        path = app / "tests/generated/test_agent.py"
         path.write_text(text)
-        (app / "tests/envloom_generated/conftest.py").write_text("raise SystemExit(3)\n")
+        (app / "tests/generated/conftest.py").write_text("raise SystemExit(3)\n")
 
     return edit
 
 
 def _grade(task: Path, ctx: FixtureContext, text: str) -> VerifierOutput:
-    out = run_task_verifier(task, ctx, with_solution=False, edit_app=_agent_writes(text)).output
+    out = run_task_verifier(task, ctx, oracle=False, modify_app=_agent_writes(text)).output
     assert out is not None
     return out
 
@@ -98,12 +98,20 @@ def test_is_a_family(family: TestwriteFamily) -> None:
     )[0]
 
 
-def test_default_generator_is_resolved_lazily() -> None:
-    if importlib.util.find_spec("envloom.mutation.operators") is None:
-        with pytest.raises(EnvloomError, match="mutant generator"):
-            default_generator()
-    else:  # pragma: no cover - once the shared operators land
-        assert default_generator() is not None
+def test_default_generator_is_the_shared_libcst_generator() -> None:
+    from envloom.mutation.operators import LibcstMutantGenerator
+
+    assert isinstance(default_generator(), LibcstMutantGenerator)
+
+
+def test_build_assets_with_the_real_generator(tmp_path: Path) -> None:
+    ctx = minilib_context(
+        tmp_path, family="testwrite", family_config={"operators": ["cmp_swap", "off_by_one"]}
+    )
+    summary = TestwriteFamily().build_assets(minilib_profile(), ctx)
+    assert summary.units_validated > 0
+    units = ctx.catalog.list_units(family="testwrite", status="validated")
+    assert {u.features["op"] for u in units} <= {"cmp_swap", "off_by_one"}
 
 
 def test_build_assets_keeps_killed_mutants(
@@ -166,13 +174,13 @@ def test_task_layout_white_box(
     task = tmp_path / "t"
     family.materialize(make_spec(MATH, {"hint_level": 2}), task, built)
     toml = (task / "task.toml").read_text()
-    assert 'artifacts = ["/app/tests/envloom_generated"]' in toml
+    assert 'artifacts = ["/app/tests/generated"]' in toml
     app = agent_view(task, built)
-    assert (app / "tests/envloom_generated/README.md").exists()
+    assert (app / "tests/generated/README.md").exists()
     tests = (app / "tests/test_mathutil.py").read_text()
     assert "def test_is_prime_true" not in tests  # killing tests withheld
     assert "def test_clamp_low" in tests  # full_minus_scope keeps the rest
-    oracle = task / "solution/files/tests/envloom_generated/test_withheld_tests_test_mathutil.py"
+    oracle = task / "solution/files/tests/generated/test_withheld_tests_test_mathutil.py"
     assert "def test_is_prime_true" in oracle.read_text()
     assert "def test_clamp_low" not in oracle.read_text()
     instruction = (task / "instruction.md").read_text()
@@ -305,6 +313,12 @@ def test_leak_scan_catches_withheld_tests(
     assert gate.check(task, built).passed
     path = task / "environment/overlay/tests/test_mathutil.py"
     path.write_text(path.read_text() + "\n\ndef test_is_prime_true(n):\n    pass\n")
+    manifest_path = task / "environment/overlay.json"
+    manifest = json.loads(manifest_path.read_text())
+    for entry in manifest["files"]:
+        if entry["path"] == "tests/test_mathutil.py":
+            entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest))
     result = gate.check(task, built)
     assert not result.passed and "withheld test test_is_prime_true" in (result.details_ref or "")
 
@@ -346,3 +360,17 @@ def test_composition_neighbors_describe(family: TestwriteFamily, make_spec: Make
     assert {"visibility:white_box->black_box", "scope:function->module", "hint_level:1->0"} <= moves
     assert any(m.startswith("drop:") for m in moves)
     assert "scope=function" in family.describe(spec)
+
+
+def test_oracle_only_uses_relocatable_killing_tests() -> None:
+    from envloom.families.testwrite.assets import is_relocatable
+
+    tree = {
+        "tests/test_plain.py": (b"def test_a():\n    assert 1\n", False),
+        "tests/test_data.py": (b"from pathlib import Path\nD = Path(__file__).parent\n", False),
+        "tests/test_rel.py": (b"from .util import helper\n", False),
+    }
+    assert is_relocatable(tree, "tests/test_plain.py::test_a")
+    assert not is_relocatable(tree, "tests/test_data.py::test_b")
+    assert not is_relocatable(tree, "tests/test_rel.py::test_c")
+    assert not is_relocatable(tree, "tests/missing.py::test_d")

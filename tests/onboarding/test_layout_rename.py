@@ -9,6 +9,7 @@ from envloom.onboarding.rename import (
     rename_python,
     rename_text,
     rename_tree,
+    resolve_symlinks,
 )
 
 
@@ -150,3 +151,20 @@ def test_rename_dist_name_in_packaging(tmp_path: Path) -> None:
     assert 'name = "acme_markdown"' in (fork / "pyproject.toml").read_text()
     assert 'name="acme_markdown"' in (fork / "setup.py").read_text()
     assert res.rename_map == {"markdown": "acme_markdown", "Markdown": "acme_markdown"}
+
+
+def test_resolve_symlinks_copies_in_tree_files_and_drops_the_rest(tmp_path: Path) -> None:
+    # Storage keeps regular files only; a fork with links would not match its stored copy.
+    root = tmp_path / "repo"
+    (root / "docs").mkdir(parents=True)
+    (root / "CONTRIBUTING.md").write_text("how to contribute\n")
+    (root / "docs" / "CONTRIBUTING.md").symlink_to("../CONTRIBUTING.md")
+    (root / "docs" / "chain.md").symlink_to("CONTRIBUTING.md")
+    (root / "docs" / "dir_link").symlink_to(root, target_is_directory=True)
+    (root / "outside.txt").symlink_to(tmp_path / "secret.txt")
+    (tmp_path / "secret.txt").write_text("outside\n")
+    (root / "dangling").symlink_to("nowhere")
+    assert resolve_symlinks(root) == ["dangling", "docs/dir_link", "outside.txt"]
+    assert not any(p.is_symlink() for p in root.rglob("*"))
+    assert (root / "docs" / "CONTRIBUTING.md").read_text() == "how to contribute\n"
+    assert (root / "docs" / "chain.md").read_text() == "how to contribute\n"

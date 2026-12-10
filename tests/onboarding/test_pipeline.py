@@ -19,7 +19,7 @@ from envloom.onboarding import (
 from envloom.sandbox.base import EnvironmentSpec, ExecRequest, ExecResult, ImageRef, SandboxSpec
 from envloom.sandbox.local import UnsafeLocalSandbox
 from envloom.schemas import CoverageMap, DocPassage, FunctionIndex
-from envloom.schemas.assets import ONBOARDING_ARTIFACTS
+from envloom.schemas.assets import ONBOARDING_ARTIFACTS, UNVERSIONED_ARTIFACTS
 from tests.fakes import MemoryCatalog, MemoryStorage
 
 
@@ -97,7 +97,7 @@ def test_onboard_minilib_public(minilib_src: Path) -> None:
     assert (
         ensure_repo_image(storage, UnsafeLocalSandbox(), profile).tag == profile.env.repo_image_tag
     )
-    assert set(profile.artifact_sha256) == set(ONBOARDING_ARTIFACTS)
+    assert set(profile.artifact_sha256) == set(ONBOARDING_ARTIFACTS) - UNVERSIONED_ARTIFACTS
     report = json.loads(storage.read_bytes(f"{prefix}/reports/onboarding.json"))
     assert report["repo_asset_version"] == repo_asset_version(profile)
     check = next(c for c in profile.feasibility.checks if c.name == "repo_image")

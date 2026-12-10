@@ -142,6 +142,15 @@ class AssetBuildConfig(Record):
     """Also build decoy units (semantics-preserving rewrites, ``docs/05`` §2)."""
     batch_timeout_s: int = Field(default=600, ge=10)
     """Timeout of one pytest invocation at build time."""
+    build_per_test_timeout_s: int | None = Field(default=None, ge=1)
+    """Per-test timeout at build time. ``None`` derives it from the clean baseline run:
+    ``max(build_timeout_min_s, build_timeout_factor * clean-suite seconds)``, capped at
+    ``verifier.per_test_timeout_s``. A mutant whose covering run reaches it is rejected as
+    ``timeout`` (looping mutants otherwise cost a full verifier timeout per test)."""
+    build_timeout_factor: float = Field(default=5.0, gt=0)
+    """Multiple of the clean-suite duration used for the derived build-time timeout."""
+    build_timeout_min_s: int = Field(default=10, ge=1)
+    """Lower bound of the derived build-time timeout."""
     min_api_doc_coverage: Probability = 0.2
     """Below this, hidden-only units are not expected (eligibility note, ``docs/17`` §4)."""
 

@@ -257,8 +257,11 @@ class _TestFilter(cst.CSTTransformer):
     def leave_FunctionDef(  # noqa: N802
         self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef
     ) -> cst.FunctionDef | cst.RemovalSentinel:
-        path = (*self.stack, original_node.name.value)
-        if original_node.name.value.startswith("test") and self.drop(path):
+        name = original_node.name.value
+        path = (*self.stack, name)
+        # pytest collects a unittest class's ``runTest`` as a test (pyparsing's Test01a).
+        is_test = name.startswith("test") or (name == "runTest" and bool(self.stack))
+        if is_test and self.drop(path):
             return cst.RemoveFromParent()
         return updated_node
 

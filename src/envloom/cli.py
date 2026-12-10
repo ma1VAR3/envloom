@@ -4,6 +4,7 @@ Every CLI command mirrors a Python API call (see ``docs/08-api-and-integrations.
 added here as their phases land; this module must stay a thin layer over the library.
 """
 
+import json
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -12,6 +13,8 @@ import typer
 from envloom import __version__
 from envloom.config import load_config
 from envloom.errors import EnvloomError
+from envloom.families.registry import get_family, list_families
+from envloom.onboarding import list_curated
 from envloom.reports import (
     Report,
     asset_pool_reports,
@@ -27,6 +30,7 @@ from envloom.reports import (
     write_report_files,
 )
 from envloom.schemas import RepoProfile, Task, Unit, export_json_schemas
+from envloom.schemas.variant import VariantSpec
 from envloom.workspace import Workspace
 
 app = typer.Typer(
@@ -115,6 +119,265 @@ def catalog_migrate(
         raise typer.Exit(1) from None
 
 
+# --- workspace operations (docs/08 §2) --------------------------------------------------------
+
+WorkspaceOpt = Annotated[
+    str, typer.Option("--workspace", "-w", help="Workspace directory or storage URL.")
+]
+
+
+def _open(workspace: str) -> Workspace:
+    try:
+        return Workspace.open(workspace)
+    except EnvloomError as exc:
+        _fail(exc)
+
+
+def _echo_json(data: object) -> None:
+    typer.echo(json.dumps(data, indent=2, sort_keys=True, default=str))
+
+
+@app.command("onboard")
+def onboard_cmd(
+    refs: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Repository refs: git URL[@ref], local path, pypi:<name>, curated:<name>."
+        ),
+    ] = None,
+    file: Annotated[
+        Path | None, typer.Option("--file", help="File with one ref per line ('#' comments).")
+    ] = None,
+    visibility: Annotated[
+        str | None,
+        typer.Option(help="public or private; required for git, local and archive refs."),
+    ] = None,
+    parallel: Annotated[int, typer.Option(min=1, help="Repositories onboarded at once.")] = 4,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Onboard repositories into the workspace (docs/03). Exits 1 if any failed."""
+    all_refs = list(refs or [])
+    if file is not None:
+        lines = file.read_text(encoding="utf-8").splitlines()
+        all_refs += [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
+    if not all_refs:
+        _fail(EnvloomError("no repository refs given"))
+    if visibility not in (None, "public", "private"):
+        _fail(EnvloomError("--visibility must be public or private"))
+    with _open(workspace) as ws:
+        try:
+            result = ws.onboard(
+                all_refs,
+                visibility=visibility,  # type: ignore[arg-type]  # checked above
+                parallel=parallel,
+            ).wait()
+        except EnvloomError as exc:
+            _fail(exc)
+        _echo_json(result)
+        if isinstance(result, dict) and result.get("failed"):
+            raise typer.Exit(1)
+
+
+repos_app = typer.Typer(help="Onboarded repositories and accept/reject decisions.")
+app.add_typer(repos_app, name="repos")
+
+
+@repos_app.command("list")
+def repos_list(workspace: WorkspaceOpt = ".") -> None:
+    """One line per repository: ID, status, recommendation, usable tests."""
+    with _open(workspace) as ws:
+        for r in ws.catalog.list_repos():
+            rec = r.feasibility.recommendation if r.feasibility else "-"
+            hold = " holdout" if r.holdout else ""
+            typer.echo(f"{r.repo_id}\t{r.status}{hold}\t{rec}\t{r.tests.total} tests\t{r.name}")
+
+
+@repos_app.command("show")
+def repos_show(
+    repo: Annotated[str, typer.Argument(help="Repo ID.")], workspace: WorkspaceOpt = "."
+) -> None:
+    """The repository's profile as JSON, plus family eligibility."""
+    with _open(workspace) as ws:
+        try:
+            profile = ws.catalog.get_repo(repo)
+            eligible = ws.eligibility(repo)
+        except EnvloomError as exc:
+            _fail(exc)
+        body = profile.model_dump(mode="json")
+        body["eligible_families"] = {
+            k: {"eligible": ok, "reason": why} for k, (ok, why) in eligible.items()
+        }
+        _echo_json(body)
+
+
+def _decide(action: str, repo_ids: list[str], workspace: str) -> None:
+    with _open(workspace) as ws:
+        try:
+            {"accept": ws.accept, "reject": ws.reject, "holdout": ws.set_holdout}[action](repo_ids)
+        except EnvloomError as exc:
+            _fail(exc)
+    typer.echo(f"{action}: {' '.join(repo_ids)}")
+
+
+@repos_app.command("accept")
+def repos_accept(
+    repos: Annotated[list[str], typer.Argument(help="Repo IDs.")], workspace: WorkspaceOpt = "."
+) -> None:
+    """Accept repositories for asset builds and task generation."""
+    _decide("accept", repos, workspace)
+
+
+@repos_app.command("reject")
+def repos_reject(
+    repos: Annotated[list[str], typer.Argument(help="Repo IDs.")], workspace: WorkspaceOpt = "."
+) -> None:
+    """Reject repositories."""
+    _decide("reject", repos, workspace)
+
+
+@repos_app.command("holdout")
+def repos_holdout(
+    repos: Annotated[list[str], typer.Argument(help="Repo IDs.")], workspace: WorkspaceOpt = "."
+) -> None:
+    """Hold repositories out for overfitting detection (D-09)."""
+    _decide("holdout", repos, workspace)
+
+
+@repos_app.command("curated")
+def repos_curated() -> None:
+    """The curated registry of pinned public repositories (onboard with curated:<name>)."""
+    for entry in list_curated():
+        typer.echo(f"curated:{entry.name}\t{entry.ref}\t{entry.license}\t{entry.expected}")
+
+
+assets_app = typer.Typer(help="Asset pools (units) per repository and family.")
+app.add_typer(assets_app, name="assets")
+
+
+@assets_app.command("build")
+def assets_build(
+    family: Annotated[
+        list[str] | None, typer.Option(help="Family to build (repeatable; default: all enabled).")
+    ] = None,
+    repo: Annotated[
+        list[str] | None, typer.Option(help="Repo ID (repeatable; default: all accepted).")
+    ] = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Build asset pools for accepted repositories (docs/04); default: enabled, installed ones."""
+    with _open(workspace) as ws:
+        installed = set(list_families())
+        families = family or [
+            n
+            for n in sorted(ws.config.families)
+            if n in installed and ws.family_config(n).get("enabled", True)
+        ]
+        try:
+            result = ws.build_assets(families, repo_ids=repo).wait()
+        except EnvloomError as exc:
+            _fail(exc)
+        _echo_json(result)
+
+
+tasks_app = typer.Typer(help="Variant specs and materialized Harbor tasks.")
+app.add_typer(tasks_app, name="tasks")
+
+
+@tasks_app.command("sample")
+def tasks_sample(
+    family: Annotated[str, typer.Option(help="Family name.")],
+    repo: Annotated[str, typer.Option(help="Repo ID.")],
+    n: Annotated[int, typer.Option("-n", min=1, help="Number of specs.")] = 5,
+    units: Annotated[int, typer.Option(min=1, help="Units per task.")] = 1,
+    seed: Annotated[int | None, typer.Option(help="Seed (default: workspace seed).")] = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Print random valid variant specs as JSONL (a stand-in until the teacher lands)."""
+    with _open(workspace) as ws:
+        try:
+            specs = ws.sample_specs(family, repo, n=n, units_per_task=units, seed=seed)
+        except EnvloomError as exc:
+            _fail(exc)
+    for spec in specs:
+        typer.echo(spec.model_dump_json())
+
+
+@tasks_app.command("materialize")
+def tasks_materialize(
+    specs: Annotated[Path, typer.Argument(help="Variant spec JSON or JSONL file.")],
+    gates: Annotated[bool, typer.Option(help="Run the validation gates.")] = True,
+    determinism: Annotated[bool, typer.Option(help="Also check determinism.")] = True,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Materialize variant specs into tasks/<task_id>/ (docs/04 §5). Exits 1 if any is invalid."""
+    try:
+        loaded = load_records(specs, VariantSpec)
+    except EnvloomError as exc:
+        _fail(exc)
+    invalid = 0
+    with _open(workspace) as ws:
+        for spec in loaded:
+            try:
+                task = ws.materialize(spec, run_gates=gates, check_determinism=determinism)
+            except EnvloomError as exc:
+                typer.echo(f"{spec.variant_id}\terror\t{exc}", err=True)
+                invalid += 1
+                continue
+            failed = [g.name for g in task.gates if not g.passed]
+            invalid += task.status != "valid"
+            typer.echo(f"{task.task_id}\t{task.status}\t{task.path}\t{','.join(failed)}")
+    if invalid:
+        raise typer.Exit(1)
+
+
+@tasks_app.command("show")
+def tasks_show(
+    task: Annotated[str, typer.Argument(help="Task ID.")], workspace: WorkspaceOpt = "."
+) -> None:
+    """The task's catalog record as JSON."""
+    with _open(workspace) as ws:
+        try:
+            _echo_json(ws.catalog.get_task(task).model_dump(mode="json"))
+        except EnvloomError as exc:
+            _fail(exc)
+
+
+families_app = typer.Typer(help="Installed task families and their settings.")
+app.add_typer(families_app, name="families")
+
+
+@families_app.command("list")
+def families_list() -> None:
+    """Installed families (built-in and entry-point plugins) with their versions."""
+    for name in list_families():
+        typer.echo(f"{name}\t{get_family(name).version}")
+
+
+@families_app.command("config")
+def families_config(
+    name: Annotated[str, typer.Argument(help="Family name.")],
+    schema: Annotated[
+        bool, typer.Option("--schema", help="Print the JSON Schema instead.")
+    ] = False,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", "-w", help="Show a workspace's effective settings."),
+    ] = None,
+) -> None:
+    """A family's settings: defaults, a workspace's effective values, or the JSON Schema."""
+    try:
+        model = get_family(name).config_model()
+        if schema:
+            _echo_json(model.model_json_schema())
+        elif workspace is not None:
+            with Workspace.open(workspace) as ws:
+                _echo_json(dict(ws.family_config(name)))
+        else:
+            _echo_json(model().model_dump(mode="json"))
+    except EnvloomError as exc:
+        _fail(exc)
+
+
 # --- reports (docs/11 §5) --------------------------------------------------------------------
 # Inputs are JSON/JSONL files until the catalog backend lands; the library functions also accept
 # a Catalog (`envloom.reports.*_from_catalog`).
@@ -126,6 +389,9 @@ OutOpt = Annotated[
     Path | None, typer.Option("--out", help="Also write <stem>.json and <stem>.md into this dir.")
 ]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Print JSON instead of Markdown.")]
+WsOpt = Annotated[
+    str | None, typer.Option("--workspace", "-w", help="Read from this workspace instead of files.")
+]
 
 
 def _emit(report: Report, *, stem: str, out: Path | None, as_json: bool) -> None:
@@ -142,15 +408,24 @@ def _fail(exc: EnvloomError) -> NoReturn:
 
 @report_app.command("onboarding")
 def report_onboarding(
-    profiles: Annotated[list[Path], typer.Argument(help="RepoProfile JSON/JSONL files.")],
+    profiles: Annotated[
+        list[Path] | None, typer.Argument(help="RepoProfile JSON/JSONL files (or use -w).")
+    ] = None,
+    workspace: WsOpt = None,
     out: OutOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
     """Onboarding report of one repo, or a multi-repo summary for several."""
     try:
-        loaded = [p for path in profiles for p in load_records(path, RepoProfile)]
+        if workspace is not None:
+            with Workspace.open(workspace) as ws:
+                loaded = ws.catalog.list_repos()
+        else:
+            loaded = [p for path in profiles or [] for p in load_records(path, RepoProfile)]
     except EnvloomError as exc:
         _fail(exc)
+    if not loaded:
+        _fail(EnvloomError("no repositories: pass profile files or -w <workspace>"))
     if out is not None:
         for profile in loaded:
             write_report_files(out, f"onboarding-{profile.repo_id}", onboarding_report(profile))
@@ -162,15 +437,22 @@ def report_onboarding(
 
 @report_app.command("assets")
 def report_assets(
-    units: Annotated[list[Path], typer.Argument(help="Unit JSON/JSONL files.")],
+    units: Annotated[
+        list[Path] | None, typer.Argument(help="Unit JSON/JSONL files (or use -w).")
+    ] = None,
     repo: Annotated[str | None, typer.Option(help="Only this repo ID.")] = None,
     family: Annotated[str | None, typer.Option(help="Only this family.")] = None,
+    workspace: WsOpt = None,
     out: OutOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Asset pool report per (repo, family) found in the unit files."""
+    """Asset pool report per (repo, family) found in the unit files or the workspace."""
     try:
-        loaded = [u for path in units for u in load_records(path, Unit)]
+        if workspace is not None:
+            with Workspace.open(workspace) as ws:
+                loaded = ws.catalog.list_units(repo_id=repo, family=family)
+        else:
+            loaded = [u for path in units or [] for u in load_records(path, Unit)]
     except EnvloomError as exc:
         _fail(exc)
     reports = [
@@ -192,13 +474,19 @@ def report_workspace(
     units: Annotated[
         list[Path] | None, typer.Option("--units", help="Unit JSON/JSONL files.")
     ] = None,
+    workspace: WsOpt = None,
     out: OutOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Workspace summary over repositories and unit pools."""
+    """Workspace summary over repositories and unit pools (files, or a workspace with -w)."""
     try:
-        repos = [p for path in profiles or [] for p in load_records(path, RepoProfile)]
-        pool = [u for path in units or [] for u in load_records(path, Unit)]
+        if workspace is not None:
+            with Workspace.open(workspace) as ws:
+                repos = ws.catalog.list_repos()
+                pool = ws.catalog.list_units()
+        else:
+            repos = [p for path in profiles or [] for p in load_records(path, RepoProfile)]
+            pool = [u for path in units or [] for u in load_records(path, Unit)]
     except EnvloomError as exc:
         _fail(exc)
     _emit(workspace_summary(repos, pool), stem="workspace", out=out, as_json=as_json)

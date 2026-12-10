@@ -174,7 +174,7 @@ def test_partial_visibility_ships_half_the_visible_killing_tests(
 def test_fraction_mode_and_partial_solution(
     tmp_path: Path, family: ReconstructFamily, built: FixtureContext, make_spec: MakeSpec
 ) -> None:
-    from envloom.families._common.localrun import run_task_verifier
+    from envloom.gates.harness import run_task_verifier
 
     ctx = with_config(built, {"reward": {"default_mode": "fraction"}}, tmp_path / "s")
     spec = make_spec(FUNCS)
@@ -186,7 +186,7 @@ def test_fraction_mode_and_partial_solution(
             tmp_path / "t/tests/originals/src/minilib/mathutil.py", app / "src/minilib/mathutil.py"
         )
 
-    out = run_task_verifier(tmp_path / "t", ctx, with_solution=False, edit_app=restore_clamp)
+    out = run_task_verifier(tmp_path / "t", ctx, oracle=False, modify_app=restore_clamp)
     assert out.output is not None
     assert out.output.reward == pytest.approx(1 / 3)
     solved = {u.unit_id: u.outcome for u in out.output.units}
@@ -197,7 +197,7 @@ def test_fraction_mode_and_partial_solution(
 def test_agent_regression_is_reported(
     tmp_path: Path, family: ReconstructFamily, built: FixtureContext, make_spec: MakeSpec
 ) -> None:
-    from envloom.families._common.localrun import run_task_verifier
+    from envloom.gates.harness import run_task_verifier
 
     task = tmp_path / "t"
     family.materialize(make_spec(["clamp"]), task, built)
@@ -206,7 +206,7 @@ def test_agent_regression_is_reported(
         path = app / "src/minilib/textutil.py"
         path.write_text(path.read_text().replace('.strip("-")', ""))
 
-    out = run_task_verifier(task, built, with_solution=True, edit_app=break_slugify).output
+    out = run_task_verifier(task, built, oracle=True, modify_app=break_slugify).output
     assert out is not None
     assert [u.outcome for u in out.units] == ["solved"]
     assert out.regressions.tests == [
@@ -312,7 +312,7 @@ def test_deleting_the_package_does_not_restore_originals(
     tmp_path: Path, family: ReconstructFamily, built: FixtureContext, make_spec: MakeSpec
 ) -> None:
     """Harbor skips missing artifacts; the verifier image still holds the stubs, not originals."""
-    from envloom.families._common.localrun import run_task_verifier
+    from envloom.gates.harness import run_task_verifier
 
     task = tmp_path / "t"
     family.materialize(make_spec(["clamp"]), task, built)
@@ -320,6 +320,6 @@ def test_deleting_the_package_does_not_restore_originals(
     def delete_package(app: Path) -> None:
         shutil.rmtree(app / "src/minilib")
 
-    out = run_task_verifier(task, built, with_solution=False, edit_app=delete_package).output
+    out = run_task_verifier(task, built, oracle=False, modify_app=delete_package).output
     assert out is not None
     assert out.reward == 0.0 and [u.outcome for u in out.units] == ["unsolved"]

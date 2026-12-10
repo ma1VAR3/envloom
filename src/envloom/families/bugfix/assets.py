@@ -38,9 +38,15 @@ from envloom.families.bugfix.llm_roles import (
     parse_docs_index,
     select_passages,
 )
-from envloom.ids import canonical_json, make_repo_asset_version, make_unit_id, sha256_hex
+from envloom.ids import canonical_json, make_unit_id, sha256_hex
 from envloom.materialize.layout import find_package_dir, pythonpath_for, ship_visible_tests
-from envloom.materialize.testrun import RunOutcome, TestRun, copy_repo, run_test_batch
+from envloom.materialize.testrun import (
+    RunOutcome,
+    TestRun,
+    copy_repo,
+    derived_test_timeout,
+    run_test_batch,
+)
 from envloom.materialize.verifier_kit import text_fingerprint
 from envloom.mutation import (
     MISSING_BEHAVIOR_OPERATORS,
@@ -52,6 +58,7 @@ from envloom.mutation import (
     semantic_rewrite,
     unified_diff,
 )
+from envloom.onboarding.asset_version import repo_asset_version
 from envloom.sandbox.base import ImageRef
 from envloom.schemas.assets import CoverageMap, FunctionIndex, FunctionRecord
 from envloom.schemas.repo import RepoProfile
@@ -62,16 +69,6 @@ __all__ = ["RepoInputs", "build_bugfix_assets", "load_repo_inputs", "repo_asset_
 
 FAMILY = "bugfix"
 GENERATOR = f"envloom.bugfix@{BUGFIX_VERSION}"
-
-
-def repo_asset_version(profile: RepoProfile) -> str:
-    """The repo asset version ``ra-<sha12>`` of a profile.
-
-    Hashes the profile without fields that change after onboarding (status, holdout flag,
-    timings) together with the onboarding tool version (``docs/02`` §2).
-    """
-    body = profile.model_dump(mode="json", exclude={"status", "holdout", "timings"})
-    return make_repo_asset_version(body, profile.tool_version)
 
 
 @dataclass(slots=True)
@@ -207,6 +204,10 @@ class _Builder:
         self.inputs = load_repo_inputs(repo, ctx, scratch=self.scratch)
         self.generator = LibcstMutantGenerator()
         self.clean_failures: set[str] = set()
+        self.test_timeout_s = float(
+            cfg.assets.build_per_test_timeout_s or cfg.verifier.per_test_timeout_s
+        )
+        self.hang_threshold_s = float("inf")
 
     # --- helpers ---
     def _runs(self, runs: Sequence[TestRun]) -> dict[str, RunOutcome]:
@@ -217,7 +218,7 @@ class _Builder:
             runs,
             pythonpath=self.inputs.pythonpath,
             scratch=self.scratch,
-            per_test_timeout_s=float(self.cfg.verifier.per_test_timeout_s),
+            per_test_timeout_s=self.test_timeout_s,
             total_timeout_s=float(self.cfg.assets.batch_timeout_s),
             cpus=self.cfg.verifier.cpus,
             memory_mb=self.cfg.verifier.memory_mb,
@@ -546,6 +547,20 @@ class _Builder:
         self.clean_failures = set(out.failing())
         if self.clean_failures:
             self.log.warning("%d tests fail on clean code; excluded", len(self.clean_failures))
+        a = self.cfg.assets
+        if a.build_per_test_timeout_s is None:
+            # The whole clean suite bounds every single clean test, so a covering subset that
+            # needs several times as long under a mutant is (almost surely) a hang.
+            self.test_timeout_s = derived_test_timeout(
+                out.duration_s,
+                self.cfg.verifier.per_test_timeout_s,
+                factor=a.build_timeout_factor,
+                minimum_s=a.build_timeout_min_s,
+            )
+            self.log.info("build-time per-test timeout %.1f s", self.test_timeout_s)
+        # A failing covering run at least this long contains a timed-out test. The second term
+        # keeps slow but legitimate subsets of a large suite from being misread as hangs.
+        self.hang_threshold_s = max(self.test_timeout_s, a.build_timeout_factor * out.duration_s)
 
     def _validate_function(
         self,
@@ -564,10 +579,16 @@ class _Builder:
             out = outcomes[cand.candidate_id]
             if out.status == "infra" or out.status == "no_junit":
                 self.log.warning(
-                    "infra failure testing %s; will retry next build", cand.candidate_id
+                    "infra failure testing %s (%s); will retry next build: %s",
+                    cand.candidate_id,
+                    out.status,
+                    out.tail[-500:],
                 )
                 continue
-            if out.status == "timeout":
+            if out.status == "timeout" or (
+                out.failing() and out.duration_s >= self.hang_threshold_s
+            ):
+                # A per-test timeout reports the test as failed; a hang is not a valid kill.
                 cand.reasons.append("timeout")
             elif out.import_failure:
                 cand.reasons.append("import_error")

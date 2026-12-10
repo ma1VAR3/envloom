@@ -28,16 +28,20 @@ from envloom.families.registry import get_family
 from envloom.jobs.base import JobExecutor, JobFn, JobHandle
 from envloom.llm.base import LLMClient
 from envloom.llm.client import CachedLLMClient
+from envloom.onboarding.pipeline import Visibility
 from envloom.plugins import build_catalog, build_executor, build_sandbox, build_sink, build_storage
 from envloom.runner.base import Runner
 from envloom.sandbox.base import SandboxBackend
 from envloom.schemas.export import ExportSpec
 from envloom.schemas.profile import TargetProfile
 from envloom.schemas.repo import RepoStatus
+from envloom.schemas.task import Task
+from envloom.schemas.variant import VariantSpec
 from envloom.session.base import Session
 from envloom.storage.base import Storage
 from envloom.storage.cache import WorkingSetCache
 from envloom.storage.factory import is_local_location
+from envloom.workspace import ops
 from envloom.workspace.context import WorkspaceContext
 
 __all__ = ["CONFIG_KEY", "ConfigInput", "Workspace"]
@@ -330,14 +334,69 @@ class Workspace:
     def __repr__(self) -> str:
         return f"Workspace({self.storage.url!r})"
 
-    # --- operations wired by other streams ---
-    def onboard(self, refs: Sequence[str], *, parallel: int = 4) -> list[str]:
-        """Onboard repositories; returns repo IDs (``docs/03``)."""
-        raise NotImplementedError("Workspace.onboard is wired at Phase 1 integration (onboarding)")
+    # --- offline operations (docs/08 §1; implemented in envloom.workspace.ops) ---
+    def onboard(
+        self,
+        refs: Sequence[str],
+        *,
+        visibility: Visibility | None = None,
+        parallel: int = 4,
+    ) -> JobHandle:
+        """Onboard repositories as a job; its result is ``{repo_ids, failed}`` (``docs/03``).
 
-    def build_assets(self, families: Sequence[str] = ("bugfix",)) -> None:
-        """Build asset pools for accepted repositories (``docs/04``)."""
-        raise NotImplementedError("Workspace.build_assets is wired at Phase 1 integration")
+        ``visibility`` is required for git, local and archive references (D-31).
+        """
+        refs = list(refs)
+        return self.run_job(
+            "onboard",
+            lambda rep: ops.onboard_refs(
+                self, refs, visibility=visibility, parallel=parallel, reporter=rep
+            ),
+        )
+
+    def build_assets(
+        self,
+        families: Sequence[str] = ("bugfix", "testwrite", "reconstruct"),
+        *,
+        repo_ids: Sequence[str] | None = None,
+    ) -> JobHandle:
+        """Build asset pools for accepted repositories as a job (``docs/04``).
+
+        The job result is ``{pools, skipped}``: one ``AssetPoolSummary`` per built pool and the
+        reason for every ineligible (repo, family) pair.
+        """
+        fams = list(families)
+        ids = None if repo_ids is None else list(repo_ids)
+        return self.run_job(
+            "build_assets",
+            lambda rep: ops.build_family_assets(self, fams, repo_ids=ids, reporter=rep),
+        )
+
+    def eligibility(self, repo_id: str) -> dict[str, tuple[bool, str]]:
+        """Which enabled families can use a repository, and why not (``docs/04`` §2)."""
+        return ops.eligibility(self, repo_id)
+
+    def sample_specs(
+        self,
+        family: str,
+        repo_id: str,
+        *,
+        n: int,
+        units_per_task: int = 1,
+        seed: int | None = None,
+    ) -> list[VariantSpec]:
+        """Random valid variant specs with default knobs (a stand-in until the teacher lands)."""
+        return ops.sample_specs(
+            self, family, repo_id, n=n, units_per_task=units_per_task, seed=seed
+        )
+
+    def materialize(
+        self, spec: VariantSpec, *, run_gates: bool = True, check_determinism: bool = True
+    ) -> Task:
+        """Materialize a variant spec into ``tasks/<task_id>/`` and record it in the catalog."""
+        return ops.materialize_spec(
+            self, spec, run_gates=run_gates, check_determinism=check_determinism
+        )
 
     def session(
         self,

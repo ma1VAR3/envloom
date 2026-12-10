@@ -16,8 +16,9 @@ from pydantic import JsonValue
 
 from envloom.errors import WorkspaceError
 from envloom.llm.base import LLMClient
+from envloom.onboarding.images import ensure_repo_image
 from envloom.runner.base import Runner
-from envloom.sandbox.base import EnvironmentSpec, ImageRef, SandboxBackend
+from envloom.sandbox.base import ImageRef, SandboxBackend
 from envloom.schemas.assets import ONBOARDING_ARTIFACTS, ArtifactName
 from envloom.schemas.repo import RepoProfile
 from envloom.schemas.unit import Unit
@@ -96,19 +97,17 @@ class WorkspaceContext:
         return self._ws.storage.materialize(prefix)
 
     def repo_image(self, repo_id: str) -> ImageRef:
-        """Build (or reuse) the image of ``repos/<id>/env/Dockerfile``; the fork is the context."""
+        """The repository's base image (fork at ``/app``, visible tests only), built or reused.
+
+        See :func:`envloom.onboarding.ensure_repo_image` (``docs/03`` §2 step 3).
+        """
         if repo_id not in self._images:
-            key = repo_key(repo_id, "env", "Dockerfile")
-            if not self._ws.storage.exists(key):
+            profile = self.repo(repo_id)
+            if not profile.env.repo_image_tag:
                 raise WorkspaceError(
-                    f"repository {repo_id} has no environment ({key}); onboard it first"
+                    f"repository {repo_id} has no environment or base image; onboard it first"
                 )
-            spec = EnvironmentSpec(
-                dockerfile=self._ws.storage.read_bytes(key).decode("utf-8"),
-                context_dir=self.repo_dir(repo_id),
-                python_version=self.repo(repo_id).python.version,
-            )
-            self._images[repo_id] = self.sandbox.build(spec)
+            self._images[repo_id] = ensure_repo_image(self._ws.storage, self.sandbox, profile)
         return self._images[repo_id]
 
     def repo_asset(self, repo_id: str, name: ArtifactName) -> Path:

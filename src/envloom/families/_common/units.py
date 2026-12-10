@@ -3,10 +3,11 @@
 from collections import defaultdict
 
 from envloom.families._common import cst as cstx
-from envloom.families._common.repo import RepoIndices, Tree, node_file, node_function
+from envloom.families._common.repo import Tree, node_file, node_function
+from envloom.materialize.layout import with_defining_classes
 from envloom.schemas.unit import Unit
 
-__all__ = ["base_tree", "killing_tests", "withhold_tests"]
+__all__ = ["killing_tests", "withhold_tests"]
 
 
 def killing_tests(unit: Unit) -> list[str]:
@@ -32,14 +33,7 @@ def withhold_tests(tree: Tree, tests: set[str]) -> Tree:
         if file not in tree:
             continue
         data, executable = tree[file]
-        out[file] = (cstx.drop_tests(data.decode("utf-8"), funcs, file).encode(), executable)
+        source = data.decode("utf-8")
+        funcs = with_defining_classes(source, funcs)  # inherited tests leave with their base
+        out[file] = (cstx.drop_tests(source, funcs, file).encode(), executable)
     return out
-
-
-def base_tree(pristine: Tree, idx: RepoIndices) -> Tree:
-    """What the repository base image holds at ``/app``: the fork without hidden tests.
-
-    Used to emulate a container locally; tasks never depend on it byte for byte, because
-    overlays ship whole files for everything a family changes.
-    """
-    return withhold_tests(pristine, set(idx.tests_hidden))

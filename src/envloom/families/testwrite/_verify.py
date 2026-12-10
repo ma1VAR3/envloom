@@ -25,6 +25,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,57 @@ STATIC_FLAGS = {
     "linecache": re.compile(r"\blinecache\b"),
     "package_data": re.compile(r"importlib\.resources|pkgutil\.get_data"),
 }
+
+
+# Puts the import roots (argv[2], JSON, relative to the working directory) on sys.path and, when
+# argv[1] > 0, enforces a per-test timeout with SIGALRM (images without pytest-timeout), then runs
+# pytest. ``-o pythonpath=`` would be simpler but crashes pytest < 8 when the repository has no
+# pytest ini section. Same bootstrap as envloom.materialize.verifier_kit.
+_PYTEST_BOOT = """
+import json, os, signal, sys
+import pytest
+
+LIMIT = float(sys.argv[1])
+sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[2])]
+
+
+def _alarm(signum, frame):
+    raise TimeoutError(f"per-test timeout of {LIMIT:g}s exceeded")
+
+
+def _timed():
+    previous = signal.signal(signal.SIGALRM, _alarm)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class _Timeout:
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_setup(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_call(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_teardown(self, item):
+        yield from _timed()
+
+
+sys.exit(pytest.main(sys.argv[3:], plugins=[_Timeout()] if LIMIT > 0 else []))
+"""
+
+
+def _builtin_timeout(per_test_timeout_s: float) -> str:
+    """argv[1] of the bootstrap: the SIGALRM limit, or 0 when pytest-timeout handles it."""
+    if importlib.util.find_spec("pytest_timeout") is not None or not hasattr(signal, "SIGALRM"):
+        return "0"
+    return str(max(1.0, float(per_test_timeout_s)))
 
 
 def pytest_env() -> dict[str, str]:
@@ -85,16 +137,38 @@ def scrub(path: Path) -> list[str]:
     return removed
 
 
-def junit_outcomes(xml_path: Path) -> tuple[set[str], set[str]]:
+def _node_id(case: ET.Element, root: Path | None) -> str | None:
+    """Node ID of a junit ``testcase``.
+
+    The module comes from ``classname`` (the longest dotted prefix that is a file under
+    ``root``): for unittest-style tests, ``file`` names the module that *defines* the method
+    (e.g. a shared base class in the package), not the test module (found on Python-Markdown).
+    """
+    classname = case.get("classname", "")
+    name = case.get("name", "")
+    parts = [p for p in classname.split(".") if p]
+    if root is not None:
+        for i in range(len(parts), 0, -1):
+            module = "/".join(parts[:i]) + ".py"
+            if (root / module).is_file():
+                return "::".join([module, *parts[i:], name])
+    file = case.get("file")
+    if not file:
+        return None
+    module_dotted = file[:-3].replace("/", ".") if file.endswith(".py") else file
+    rest = (
+        classname[len(module_dotted) :].lstrip(".") if classname.startswith(module_dotted) else ""
+    )
+    return "::".join([file, *[p for p in rest.split(".") if p], name])
+
+
+def junit_outcomes(xml_path: Path, root: Path | None = None) -> tuple[set[str], set[str]]:
     """Passed (including skipped) and failed node IDs of a ``junit_family=xunit1`` report."""
     passed: set[str] = set()
     failed: set[str] = set()
     for case in ET.parse(xml_path).getroot().iter("testcase"):
-        file = case.get("file") or "<collection>"
-        module = file[:-3].replace("/", ".") if file.endswith(".py") else file
-        classname = case.get("classname", "")
-        rest = classname[len(module) :].lstrip(".") if classname.startswith(module) else ""
-        node = "::".join([file, *[p for p in rest.split(".") if p], case.get("name", "")])
+        node = _node_id(case, root)
+        node = node or "<collection>"
         bad = case.find("failure") is not None or case.find("error") is not None
         (failed if bad else passed).add(node)
     return passed, failed
@@ -111,13 +185,13 @@ def run_pytest(
         sys.executable,
         "-B",
         "-s",
-        "-m",
-        "pytest",
+        "-c",
+        _PYTEST_BOOT,
+        _builtin_timeout(float(spec["per_test_timeout_s"])),
+        json.dumps(str(spec["pythonpath"]).split()),
         "-q",
         "-p",
         "no:cacheprovider",
-        "-o",
-        f"pythonpath={spec['pythonpath']}",
         "-o",
         "junit_family=xunit1",
         "--junitxml",
@@ -147,7 +221,7 @@ def run_pytest(
     failed: set[str] = set()
     if xml.exists() and xml.stat().st_size:
         with contextlib.suppress(ET.ParseError):
-            passed, failed = junit_outcomes(xml)
+            passed, failed = junit_outcomes(xml, work)
     xml.unlink(missing_ok=True)
     out["passed"], out["failed"] = passed, failed
     return out
@@ -349,9 +423,11 @@ def write_outputs(logs: Path, result: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point (``--app``, ``--tests``, ``--logs``)."""
     parser = argparse.ArgumentParser(description="testwrite verifier")
-    parser.add_argument("--app", default="/app")
-    parser.add_argument("--tests", default="/tests")
-    parser.add_argument("--logs", default="/logs/verifier")
+    parser.add_argument("--app", default=os.environ.get("ENVLOOM_APP_DIR", "/app"))
+    parser.add_argument(
+        "--tests", default=os.environ.get("ENVLOOM_TESTS_DIR", str(Path(__file__).resolve().parent))
+    )
+    parser.add_argument("--logs", default=os.environ.get("ENVLOOM_LOG_DIR", "/logs/verifier"))
     args = parser.parse_args(argv)
     result = verify(Path(args.app).resolve(), Path(args.tests).resolve())
     write_outputs(Path(args.logs).resolve(), result)

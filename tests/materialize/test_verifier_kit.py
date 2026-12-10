@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+import signal
+import time
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,41 @@ def test_run_pytest_outcomes_and_import_failure(tmp_path: Path) -> None:
     # Selecting files keeps pytest's exit code ordinary (collection error), not a usage error.
     assert by_file["status"] == "ok" and by_file["exit_code"] in (1, 2)
     assert set(by_file["outcomes"].values()) == {"missing"}
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="per-test timeout needs SIGALRM")
+def test_run_pytest_times_out_looping_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kit, "_has_pytest_timeout", lambda: False)
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests/test_loop.py").write_text(
+        "def test_loop():\n    while True:\n        pass\n\n\ndef test_ok():\n    assert True\n"
+    )
+    ids = ["tests/test_loop.py::test_loop", "tests/test_loop.py::test_ok"]
+    start = time.monotonic()
+    out = kit.run_pytest(repo, ids, pythonpath=["."], per_test_timeout_s=1, total_timeout_s=60)
+    assert time.monotonic() - start < 30
+    assert out["status"] == "ok"
+    assert out["outcomes"] == {ids[0]: "failed", ids[1]: "passed"}
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="per-test timeout needs SIGALRM")
+def test_run_pytest_stops_at_first_timeout_at_build_time(tmp_path: Path) -> None:
+    # Build runs reject a hanging candidate anyway: the session ends at the first timeout, even
+    # when pytest-timeout is installed, instead of running every covering test into the limit.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    loops = "".join(f"def test_loop{i}():\n    while True:\n        pass\n\n\n" for i in range(5))
+    (repo / "tests/test_loop.py").write_text(loops)
+    ids = [f"tests/test_loop.py::test_loop{i}" for i in range(5)]
+    start = time.monotonic()
+    out = kit.run_pytest(
+        repo, ids, pythonpath=["."], per_test_timeout_s=1, total_timeout_s=60, stop_on_timeout=True
+    )
+    assert time.monotonic() - start < 4
+    assert out["status"] == "timeout"
 
 
 def test_run_batch_restores_overlays(tmp_path: Path) -> None:
@@ -261,3 +298,20 @@ def test_verify_main_writes_reward_files(tmp_path: Path, monkeypatch: pytest.Mon
     units = json.loads((log / "units.json").read_text())
     assert units["infra_error_kind"] == "verifier_crash"
     assert kit.main(["bogus"]) == 2
+
+
+def test_run_pytest_runs_exactly_the_requested_tests(tmp_path: Path) -> None:
+    # Files can hold tests onboarding never ran (click: thousands of stress parametrizations);
+    # only the requested node IDs may execute.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests/test_mix.py").write_text(
+        "import pytest\n\n\ndef test_a():\n    pass\n\n\n"
+        "@pytest.mark.parametrize('n', range(3))\ndef test_p(n):\n    pass\n\n\n"
+        "def test_hang():\n    while True:\n        pass\n"
+    )
+    ids = ["tests/test_mix.py::test_a", "tests/test_mix.py::test_p[1]"]
+    start = time.monotonic()
+    out = kit.run_pytest(repo, ids, pythonpath=["."], per_test_timeout_s=60, total_timeout_s=30)
+    assert time.monotonic() - start < 20
+    assert out["status"] == "ok" and out["outcomes"] == dict.fromkeys(ids, "passed")

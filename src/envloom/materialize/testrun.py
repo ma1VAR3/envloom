@@ -8,6 +8,7 @@ per batch rather than once per mutant.
 
 import json
 import shutil
+import stat
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -20,7 +21,14 @@ from envloom.materialize import verifier_kit
 from envloom.sandbox.base import ExecRequest, ImageRef, SandboxBackend
 from envloom.schemas._base import Record
 
-__all__ = ["RunOutcome", "TestOutcome", "TestRun", "copy_repo", "run_test_batch"]
+__all__ = [
+    "RunOutcome",
+    "TestOutcome",
+    "TestRun",
+    "copy_repo",
+    "derived_test_timeout",
+    "run_test_batch",
+]
 
 TestOutcome = Literal["passed", "failed", "error", "skipped", "missing"]
 
@@ -58,9 +66,27 @@ class RunOutcome(Record):
         return any(o == "missing" for o in self.outcomes.values())
 
 
+def derived_test_timeout(
+    clean_suite_s: float, cap_s: float, *, factor: float = 5.0, minimum_s: float = 10.0
+) -> float:
+    """Build-time per-test timeout from a clean run of the covering tests [DEFAULT].
+
+    The clean run bounds every single clean test, so a test that needs ``factor`` times as long
+    under a modification is (almost surely) a hang. Capped at the verifier's per-test timeout.
+    """
+    return min(float(cap_s), max(float(minimum_s), factor * clean_suite_s))
+
+
 def copy_repo(src: Path, dst: Path) -> Path:
-    """Copy a repository tree without caches or VCS metadata."""
+    """Copy a repository tree without caches or VCS metadata; the copy is owner-writable.
+
+    Sources are often read-only working-set copies from Storage (``docs/17`` §2.1); copies are
+    meant to be edited, so the owner write bit is added to every copied file and directory.
+    """
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*REPO_IGNORE), symlinks=True)
+    for path in (dst, *dst.rglob("*")):
+        if not path.is_symlink():
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
     return dst
 
 
@@ -110,6 +136,8 @@ def run_test_batch(
             "pythonpath": list(pythonpath),
             "per_test_timeout_s": per_test_timeout_s,
             "total_timeout_s": total_timeout_s,
+            # Build runs: a hanging test rejects the candidate, so stop at the first one.
+            "stop_on_timeout": True,
             "runs": [
                 {
                     "id": r.run_id,
@@ -145,7 +173,8 @@ def run_test_batch(
         out_file = out_dir / "_kit" / "out.json"
         if result.exit_code != 0 or not out_file.is_file():
             tail = (result.stdout + result.stderr)[-2000:]
-            return {i: RunOutcome(status="infra", tail=tail) for i in ids}
+            detail = f"exit={result.exit_code} infra={result.infra_error} {result.infra_detail}"
+            return {i: RunOutcome(status="infra", tail=f"{detail}\n{tail}") for i in ids}
         data = json.loads(out_file.read_text(encoding="utf-8"))["runs"]
         return {i: RunOutcome.model_validate(data[i]) for i in ids}
     finally:

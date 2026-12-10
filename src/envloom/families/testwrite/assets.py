@@ -1,11 +1,12 @@
 """Asset building for ``testwrite``: held-out mutants killed by at least one existing test."""
 
 import importlib
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from envloom.errors import EnvloomError
-from envloom.families._common.pyrun import PytestJob, PytestJobResult, run_pytest_jobs
+from envloom.families._common.pyrun import PytestJob, PytestJobResult, run_jobs_after_baseline
 from envloom.families._common.repo import (
     RepoIndices,
     Tree,
@@ -47,6 +48,19 @@ def default_generator() -> MutantGenerator:
         ) from exc
     generator: MutantGenerator = module.LibcstMutantGenerator()
     return generator
+
+
+_LOCATION_DEPENDENT = re.compile(r"__file__|^\s*from\s+\.", re.M)
+
+
+def is_relocatable(tree: Tree, nodeid: str) -> bool:
+    """Whether a test still works when moved into the agent's output directory.
+
+    The oracle solution copies killing tests into ``output_dir``; modules that locate data
+    through ``__file__`` or use relative imports break when moved (found on tomlkit).
+    """
+    entry = tree.get(nodeid.split("::", 1)[0])
+    return entry is not None and not _LOCATION_DEPENDENT.search(entry[0].decode("utf-8", "replace"))
 
 
 def _scope_part(path: str) -> str:
@@ -112,6 +126,15 @@ def build_testwrite_assets(
     for rec in idx.functions.functions:
         if not is_test_file(rec.file) and "<locals>" not in rec.qualname and rec.file in tree:
             by_file[rec.file].append(rec.qualname)
+
+    if cfg.max_functions is not None:
+        pairs = [(f, q) for f in sorted(by_file) for q in sorted(by_file[f])]
+        if len(pairs) > cfg.max_functions:
+            rng = ctx.rng("assets", repo_id, family_name, "functions")
+            keep = sorted(int(i) for i in rng.choice(len(pairs), cfg.max_functions, replace=False))
+            by_file = defaultdict(list)
+            for i in keep:
+                by_file[pairs[i][0]].append(pairs[i][1])
 
     candidates: list[_Candidate] = []
     for file in sorted(by_file):
@@ -218,16 +241,20 @@ def _validate(
     all_tests = sorted(
         {t for c in candidates for t in c.covering} | {t for ts in file_tests.values() for t in ts}
     )
-    jobs = [PytestJob(_CLEAN_JOB, tuple(all_tests)), *rewrite_jobs]
+    jobs = [*rewrite_jobs]
     jobs += [PytestJob(c.unit_id, c.covering, {c.mutant.file: c.mutated}) for c in candidates]
-    results = run_pytest_jobs(
+    results = run_jobs_after_baseline(
         ctx,
         repo.repo_id,
         tree,
+        PytestJob(_CLEAN_JOB, tuple(all_tests)),
         jobs,
         pythonpath=roots,
         timeout_s=cfg.build_test_timeout_s,
+        per_test_cap_s=cfg.verifier.per_test_timeout_s,
+        per_test_timeout_s=cfg.build_per_test_timeout_s,
         batch_size=cfg.build_batch_size,
+        workers=cfg.build_workers,
         cpus=cfg.verifier.cpus,
         memory_mb=cfg.verifier.memory_mb,
     )
@@ -254,6 +281,8 @@ def _validate(
                 rejection = "survived"
             elif levels[m.file] is None:
                 rejection = "rewrite_invalid"
+            elif not [t for t in killing if is_relocatable(tree, t)]:
+                rejection = "oracle_not_relocatable"
         rec = idx.function(m.file, m.qualname)
         visible = [t for t in killing if t not in idx.tests_hidden]
         hidden = [t for t in killing if t in idx.tests_hidden]
@@ -277,6 +306,7 @@ def _validate(
                     "mutant": m.model_dump(mode="json"),
                     "op": m.operator,
                     "killing_tests": {"visible": visible, "hidden": hidden},
+                    "oracle_tests": [t for t in killing if is_relocatable(tree, t)],
                     "covering_tests": len(c.covering),
                     "rewrite_level": levels[m.file],
                 },

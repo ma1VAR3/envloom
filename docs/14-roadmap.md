@@ -53,20 +53,22 @@ Streams (parallel; each owns its package):
   with (c)).
 - (e) Reports v0 + cost dry-run v0.
 **Exit:** 10 repos onboarded (5 known + 5 new; feasibility reports) on both local and S3-compatible storage
-(tested against a local MinIO container) and both catalogs (SQLite, PostgreSQL container); asset pools for all
+(tested against a local SeaweedFS S3 container; MinIO images are no longer pullable) and both catalogs (SQLite, PostgreSQL container); asset pools for all
 three families; any variant spec materializes deterministically; all gates pass on sampled variants;
 byte-identical rebuild from seed + LLM cache.
 
 ## Phase 2 — Difficulty model and simulator
 
-IRT v1 + Beta fallback + metrics; `envloom.sim` simulated students; replay harness.
+IRT v1 + Beta fallback + metrics; `envloom.sim` simulated students; replay harness. Embedding requirements E-01–E-04,
+E-22 ([17 §6](17-extensibility-and-embedding.md)).
 **Exit:** E1 results (recovery, calibration, sensitivity); model API used by a stub teacher.
 
 ## Phase 3 — Teacher, sessions, batch generation, runner, calibration
 
 Teacher scoring/selection/caps/overfitting detector (incl. module-level holdout for few repos) and goal-driven
 family mix; sessions with event log, snapshots, replay; prefetch workers; runner on `SandboxBackend`;
-`calibrate` and **`generate`** (batch mode) with budgets; HTTP service.
+`calibrate` and **`generate`** (batch mode) with budgets; HTTP service. Embedding requirements E-05–E-15
+([17 §6](17-extensibility-and-embedding.md)).
 **Exit:** E2 completed; a full online session runs end to end with our runner acting as the trainer; batch
 generation returns N in-band tasks for a fixed profile within budget; replay reproduces all decisions.
 
@@ -74,7 +76,7 @@ generation returns N in-band tasks for a fixed profile within budget; replay rep
 
 Adapters (verifiers/prime-rl and SkyRL first; OpenEnv, TRL next), examples, export specs/lockfiles/packets, HF
 export, importer, data card, review hook, OpenTelemetry sink, plugin entry points for every interface, API
-reference docs.
+reference docs. Embedding requirements E-16–E-21 ([17 §6](17-extensibility-and-embedding.md)).
 **Exit:** an example training script per supported trainer runs a few steps against a small model; packets
 round-trip (export → open as workspace → session); a third-party plugin example (storage or sink) works from a
 separate package; v0.1 tagged and published.

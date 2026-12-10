@@ -113,6 +113,44 @@ def test_strip_hidden_tests(tmp_path: Path) -> None:
     compile(text, "test_m.py", "exec")  # still valid Python
 
 
+_OVERRIDES = """\
+import unittest
+
+
+class TestBase(unittest.TestCase):
+    def test_status(self):
+        assert True
+
+    def test_other(self):
+        assert True
+
+
+class TestPackrat(TestBase):
+    def test_status(self):
+        assert False
+"""
+
+
+def test_overrides_share_the_group_of_the_base_definition(tmp_path: Path) -> None:
+    # pyparsing: hiding only an override left the node ID collecting the base method.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_o.py").write_text(_OVERRIDES)
+    nodes = [
+        "tests/test_o.py::TestBase::test_other",
+        "tests/test_o.py::TestBase::test_status",
+        "tests/test_o.py::TestPackrat::test_other",
+        "tests/test_o.py::TestPackrat::test_status",
+    ]
+    g = group_tests(tmp_path, nodes).group_of
+    assert (
+        g["tests/test_o.py::TestPackrat::test_status"] == "tests/test_o.py::TestBase::test_status"
+    )
+    hidden = ["tests/test_o.py::TestPackrat::test_status"]
+    strip_hidden_tests(tmp_path, nodes, hidden)
+    text = (tmp_path / "tests" / "test_o.py").read_text()
+    assert "test_status" not in text and "def test_other" in text
+
+
 def test_build_visible_tree_drops_bytecode(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     (root / "tests" / "__pycache__").mkdir()

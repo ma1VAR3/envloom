@@ -11,7 +11,6 @@ units are dropped), and the verifier's determinism by the pipeline's ``determini
 """
 
 import json
-import re
 import shutil
 import tempfile
 import time
@@ -21,7 +20,7 @@ from typing import Any
 
 from envloom.families.base import GateContext
 from envloom.gates.harness import read_task_metadata, run_task_verifier
-from envloom.materialize.layout import nodeid_key
+from envloom.materialize.layout import defined_tests, nodeid_key
 from envloom.materialize.overlay import agent_tree
 from envloom.schemas.task import GateResult
 
@@ -133,11 +132,14 @@ class BugfixLeakGate:
             problems: list[str] = []
             shipped = set(config.get("shipped_tests", []))
             shipped_keys = {(n.split("::", 1)[0], nodeid_key(n)) for n in shipped}
+            defined: dict[str, set[tuple[str, ...]]] = {}
             for test in sorted(set(config["tests"]) - shipped):
                 file, key = test.split("::", 1)[0], nodeid_key(test)
                 if not key or (file, key) in shipped_keys or file not in texts:
                     continue
-                if re.search(rf"^\s*(async\s+)?def {re.escape(key[-1])}\b", texts[file], re.M):
+                if file not in defined:
+                    defined[file] = defined_tests(texts[file])
+                if key in defined[file]:
                     problems.append(f"hidden test {test} shipped")
             for unit in config["units"]:
                 if unit["kind"] != "bug":

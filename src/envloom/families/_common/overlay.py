@@ -6,23 +6,18 @@ reveal original bodies or withheld tests) and paths to delete. The manifest shap
 the family-agnostic ``envloom.materialize`` overlay helpers and must stay identical to them.
 """
 
-import json
 import shlex
-from collections.abc import Mapping, Sequence
-from pathlib import Path
-
-from pydantic import Field
+from collections.abc import Sequence
 
 from envloom.families._common.harbor import TaskFiles
 from envloom.families._common.repo import Tree
 from envloom.ids import sha256_hex
-from envloom.schemas._base import Record, VersionedRecord
+from envloom.materialize.overlay import OverlayFile, OverlayManifest
 
 __all__ = [
     "OverlayFile",
     "OverlayManifest",
     "add_overlay",
-    "apply_overlay",
     "build_overlay",
     "overlay_dockerfile_lines",
 ]
@@ -30,26 +25,7 @@ __all__ = [
 REPO_ROOT = "/app"
 
 
-class OverlayFile(Record):
-    """One replacement file, relative to the repository root."""
-
-    path: str
-    sha256: str
-    mode: int = 0o644
-
-
-class OverlayManifest(VersionedRecord):
-    """``overlay.json``: files to write over and paths to delete from the base image's fork."""
-
-    base_image: str
-    repo_asset_version: str
-    repo_root: str = REPO_ROOT
-    files: list[OverlayFile] = Field(default_factory=list)
-    delete: list[str] = Field(default_factory=list)
-
-    def canonical_json(self) -> str:
-        """Sorted, stable JSON text for the task tree."""
-        return json.dumps(self.model_dump(mode="json"), indent=1, sort_keys=True) + "\n"
+# The manifest models are shared with every family (envloom.materialize.overlay).
 
 
 def build_overlay(
@@ -89,24 +65,6 @@ def overlay_dockerfile_lines(manifest: OverlayManifest) -> list[str]:
         targets = " ".join(shlex.quote(f"{root}/{p}") for p in manifest.delete)
         lines.append(f"RUN rm -f -- {targets}")
     return lines
-
-
-def apply_overlay(
-    root: Path, overlay_dir: Path, manifest: OverlayManifest | Mapping[str, object]
-) -> None:
-    """Apply an overlay to a local copy of the repository at ``root`` (container emulation)."""
-    m = (
-        manifest
-        if isinstance(manifest, OverlayManifest)
-        else OverlayManifest.model_validate(manifest)
-    )
-    for f in m.files:
-        dst = root / f.path
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes((overlay_dir / f.path).read_bytes())
-        dst.chmod(f.mode)
-    for rel in m.delete:
-        (root / rel).unlink(missing_ok=True)
 
 
 def tree_paths(tree: Tree, prefixes: Sequence[str]) -> list[str]:

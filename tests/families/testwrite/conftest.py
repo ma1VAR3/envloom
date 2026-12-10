@@ -76,6 +76,6 @@ def with_config(
 
 def agent_view(task: Path, ctx: FixtureContext) -> Path:
     """The emulated ``/app`` of the task's agent container (base fork + overlay)."""
-    from envloom.families._common.localrun import emulate_container
+    from envloom.gates.harness import emulate_app
 
-    return emulate_container(task, ctx, "environment", task.parent / (task.name + "-view"))
+    return emulate_app(task, ctx, "environment", task.parent / (task.name + "-view"))

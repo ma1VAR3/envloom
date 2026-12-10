@@ -30,8 +30,8 @@ import importlib.util
 import json
 import os
 import re
-import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -140,6 +140,69 @@ def _has_pytest_timeout() -> bool:
     return importlib.util.find_spec("pytest_timeout") is not None
 
 
+# Starts pytest with the import roots on sys.path (argv[2], JSON) and, when argv[1] > 0, a built-in
+# per-test timeout plugin for images without pytest-timeout: a looping test (e.g. a mutant that
+# never terminates) then fails after the limit instead of holding the whole batch until its total
+# timeout. The timeout uses SIGALRM, so it only applies on POSIX.
+_PYTEST_BOOT = """
+import json, os, signal, sys
+import pytest
+
+LIMIT = float(sys.argv[1])
+sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[2])]
+STOP = sys.argv[3] == "stop"
+KEEP = set(json.loads(open(sys.argv[4], encoding="utf-8").read())) if sys.argv[4] != "-" else None
+FIRED = []
+
+
+class _Select:
+    # Run exactly the requested node IDs: pytest receives whole files (robust to import errors),
+    # and files can hold tests onboarding never ran (e.g. thousands of stress parametrizations).
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        dropped = [i for i in items if i.nodeid not in KEEP]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+            items[:] = [i for i in items if i.nodeid in KEEP]
+
+
+def _alarm(signum, frame):
+    FIRED.append(True)
+    raise TimeoutError(f"per-test timeout of {LIMIT:g}s exceeded")
+
+
+def _timed():
+    previous = signal.signal(signal.SIGALRM, _alarm)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class _Timeout:
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_setup(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_call(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_teardown(self, item):
+        yield from _timed()
+        if STOP and FIRED:
+            item.session.shouldstop = "per-test timeout"
+
+
+plugins = ([_Timeout()] if LIMIT > 0 else []) + ([_Select()] if KEEP is not None else [])
+code = pytest.main(sys.argv[5:], plugins=plugins)
+sys.exit(124 if STOP and FIRED else code)
+"""
+
+
 def run_pytest(
     root: Path,
     tests: list[str],
@@ -148,19 +211,20 @@ def run_pytest(
     per_test_timeout_s: float | None = 60.0,
     total_timeout_s: float = 1200.0,
     select_files: bool = False,
+    stop_on_timeout: bool = False,
 ) -> dict[str, Any]:
     """Run ``tests`` (pytest node IDs relative to ``root``) and report per-test outcomes.
 
-    With ``select_files`` (always used by the verifier) pytest receives the test *files*: when
-    agent code breaks an import, selecting node IDs makes pytest exit with a usage error (4,
-    "found no collectors") instead of reporting collection errors, which would look like an
-    infrastructure failure.
+    pytest always receives the test *files* and a selection plugin keeps exactly ``tests``:
+    selecting node IDs on the command line makes pytest exit with a usage error (4, "found no
+    collectors") when agent code breaks an import, and running whole files would also run tests
+    onboarding never vetted. ``select_files`` is accepted for compatibility and has no effect.
 
-    Runs ``python -I -m pytest`` with no cache, cleared ``addopts``, ``-o pythonpath`` (``-I``
+    Runs pytest under ``python -I`` with no cache, cleared ``addopts``, the import roots (``-I``
     drops the working directory from ``sys.path``), ``--continue-on-collection-errors`` and junit
     output; ``--noconftest`` when the tree has no ``conftest.py`` (agent conftests are stripped
-    before, so any remaining one is pristine). ``--timeout`` is passed when ``pytest-timeout`` is
-    installed.
+    before, so any remaining one is pristine). The per-test timeout uses ``pytest-timeout`` when it
+    is installed and a built-in SIGALRM plugin otherwise (POSIX only).
 
     Returns:
         ``{"status", "exit_code", "outcomes", "duration_s", "tail"}`` where ``status`` is ``ok``,
@@ -170,13 +234,27 @@ def run_pytest(
     root = root.resolve()
     tmp = Path(tempfile.mkdtemp(prefix="envloom-junit-"))
     xml = tmp / "junit.xml"
-    paths = " ".join(shlex.quote(str((root / p).resolve())) for p in pythonpath)
+    paths = json.dumps([str((root / p).resolve()) for p in pythonpath])
+    # ``stop_on_timeout`` (build time) always uses the built-in plugin: the first hanging test
+    # ends the session with exit code 124, reported as status ``timeout`` (the run is rejected
+    # anyway, so running the remaining covering tests into the limit only wastes time).
+    builtin_timeout = (
+        bool(per_test_timeout_s)
+        and (stop_on_timeout or not _has_pytest_timeout())
+        and hasattr(signal, "SIGALRM")
+    )
+    limit = str(max(1.0, float(per_test_timeout_s or 0))) if builtin_timeout else "0"
+    # The bootstrap puts ``pythonpath`` on sys.path itself: ``-o pythonpath=`` crashes pytest < 8
+    # when the repository has no pytest ini section (AssertionError on ``inipath``).
+    stop = "stop" if stop_on_timeout and builtin_timeout else "go"
+    keep = tmp / "selected.json"
+    keep.write_text(json.dumps(sorted(set(tests))), encoding="utf-8")
+    launcher = ["-c", _PYTEST_BOOT, limit, paths, stop, str(keep)]
     args = [
         sys.executable,
         "-I",
         "-B",
-        "-m",
-        "pytest",
+        *launcher,
         "-q",
         "--no-header",
         "--tb=no",
@@ -189,18 +267,19 @@ def run_pytest(
         "addopts=",
         "-o",
         "junit_family=xunit2",
-        "-o",
-        f"pythonpath={paths}",
         "--junitxml",
         str(xml),
     ]
     if not any(root.rglob("conftest.py")):
         args.append("--noconftest")
     if per_test_timeout_s and _has_pytest_timeout():
-        args += ["--timeout", str(max(1, int(per_test_timeout_s)))]
-    selected = sorted(set(tests))
-    if select_files or len(selected) > 300:
-        selected = sorted({t.split("::", 1)[0] for t in selected})
+        if builtin_timeout:
+            args += ["-p", "no:timeout"]  # the built-in plugin enforces the limit instead
+        else:
+            args += ["--timeout", str(max(1, int(per_test_timeout_s)))]
+    # Files on the command line (short, and an import error stays a collection error instead of
+    # a usage error); the bootstrap's selection plugin keeps exactly ``tests``.
+    selected = sorted({t.split("::", 1)[0] for t in tests})
     env = {k: os.environ[k] for k in _SAFE_ENV if k in os.environ}
     start = time.monotonic()
     status, exit_code, tail = "ok", None, ""
@@ -216,6 +295,8 @@ def run_pytest(
         )
         exit_code = proc.returncode
         tail = (proc.stdout + proc.stderr)[-_TAIL:]
+        if stop_on_timeout and exit_code == 124:
+            status = "timeout"
     except subprocess.TimeoutExpired as exc:
         status = "timeout"
         out = exc.stdout or ""
@@ -478,6 +559,7 @@ def run_batch(job: dict[str, Any], root: Path) -> dict[str, Any]:
                 pythonpath=list(job.get("pythonpath", ["."])),
                 per_test_timeout_s=job.get("per_test_timeout_s", 60.0),
                 total_timeout_s=float(job.get("total_timeout_s", 600.0)),
+                stop_on_timeout=bool(job.get("stop_on_timeout", False)),
             )
         finally:
             for path, original in saved.items():

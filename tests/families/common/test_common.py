@@ -1,13 +1,15 @@
 """Shared helpers of the testwrite/reconstruct families and their verifier scripts."""
 
 import json
+import signal
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from envloom.errors import EnvloomError
 from envloom.families._common import cst as cstx
-from envloom.families._common._driver import junit_outcomes as driver_junit
 from envloom.families._common.harbor import Resources, TaskFiles, task_toml
 from envloom.families._common.repo import (
     is_test_file,
@@ -16,6 +18,7 @@ from envloom.families._common.repo import (
     read_tree,
     suite_root_dirs,
 )
+from envloom.families._common.units import withhold_tests
 from envloom.families.reconstruct import _verify as rverify
 from envloom.families.testwrite import _verify as tverify
 from envloom.families.testwrite.rewrite import rewrite_source
@@ -30,11 +33,9 @@ JUNIT = """<?xml version="1.0"?><testsuites><testsuite>
 def test_junit_parsing(tmp_path: Path) -> None:
     xml = tmp_path / "j.xml"
     xml.write_text(JUNIT)
-    passed, failed, collection = driver_junit(xml)
+    passed, failed = rverify.junit_outcomes(xml)
     assert passed == {"tests/test_a.py::test_x[1]"}
     assert failed == {"tests/test_a.py::TestK::test_y"}
-    assert collection is True
-    assert rverify.junit_outcomes(xml) == (passed, failed)
     assert tverify.junit_outcomes(xml)[0] == passed
 
 
@@ -249,14 +250,6 @@ def test_verifier_artifact_scrubbing(tmp_path: Path) -> None:
     assert not tverify.run_is_green({"timed_out": False, "failed": set(), "exit_code": 2})
 
 
-def test_driver_main_without_jobs(tmp_path: Path) -> None:
-    from envloom.families._common import _driver
-
-    (tmp_path / "jobs.json").write_text(json.dumps({"pythonpath": ".", "timeout_s": 1, "jobs": []}))
-    assert _driver.main(["x", str(tmp_path / "jobs.json"), str(tmp_path / "out/r.json")]) == 0
-    assert json.loads((tmp_path / "out/r.json").read_text()) == []
-
-
 def test_entry_points_register_both_families() -> None:
     from envloom.families.registry import clear_registry, get_family, load_entry_point_families
 
@@ -266,3 +259,105 @@ def test_entry_points_register_both_families() -> None:
         assert get_family("testwrite").name == "testwrite"
     finally:
         clear_registry()
+
+
+def test_every_pytest_runner_sets_import_roots_without_ini(tmp_path: Path) -> None:
+    # pytest < 8 crashes on ``-o pythonpath=`` when the repository has no pytest ini section;
+    # every runner therefore puts the import roots on sys.path itself (src layout, no ini here).
+    from envloom.materialize import verifier_kit as kit
+
+    repo = tmp_path / "repo"
+    (repo / "src" / "pkgx").mkdir(parents=True)
+    (repo / "src" / "pkgx" / "__init__.py").write_text("VALUE = 3\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_v.py").write_text(
+        "from pkgx import VALUE\n\ndef test_v():\n    assert VALUE == 3\n"
+    )
+    node = "tests/test_v.py::test_v"
+    spec = {"pythonpath": "src", "per_test_timeout_s": 10, "total_timeout_s": 60}
+
+    assert kit.run_pytest(repo, [node], pythonpath=["src"])["outcomes"] == {node: "passed"}
+    assert node in rverify.run_pytest(repo, [node], spec)["passed"]
+    assert tverify.run_pytest(repo, [node], spec, 60.0, [])["exit_code"] == 0
+
+
+def test_reconstruct_verifier_survives_uncollectable_modules(tmp_path: Path) -> None:
+    # A module that fails at collection (missing submodule data) must not abort the whole run.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_ok.py").write_text("def test_ok():\n    pass\n")
+    (repo / "tests" / "test_data.py").write_text("open('missing/data.txt')\n")
+    spec = {"pythonpath": ".", "per_test_timeout_s": 10, "total_timeout_s": 60}
+    run = rverify.run_pytest(repo, ["tests"], spec)
+    assert run["passed"] == {"tests/test_ok.py::test_ok"}
+
+
+def test_reconstruct_verifier_runs_only_the_known_suite(tmp_path: Path) -> None:
+    # Suite files can hold tests onboarding never ran (stress parametrizations); they must not run.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_s.py").write_text(
+        "import pytest\n\ndef test_known():\n    pass\n\n"
+        "@pytest.mark.parametrize('i', range(3))\ndef test_stress(i):\n    pass\n"
+    )
+    spec = {"pythonpath": ".", "per_test_timeout_s": 10, "total_timeout_s": 60}
+    run = rverify.run_pytest(repo, ["tests/test_s.py"], spec, ["tests/test_s.py::test_known"])
+    assert run["passed"] == {"tests/test_s.py::test_known"}
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="per-test timeout needs SIGALRM")
+@pytest.mark.parametrize("module", [rverify, tverify])
+def test_family_verifiers_time_out_looping_tests(
+    tmp_path: Path, module: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without pytest-timeout the bootstrap's SIGALRM plugin fails a hanging test after the limit.
+    monkeypatch.setattr(module, "_builtin_timeout", lambda _: "1")
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_loop.py").write_text(
+        "def test_loop():\n    while True:\n        pass\n\ndef test_ok():\n    pass\n"
+    )
+    spec = {"pythonpath": ".", "per_test_timeout_s": 1, "total_timeout_s": 60}
+    start = time.monotonic()
+    if module is rverify:
+        passed = module.run_pytest(repo, ["tests"], spec)["passed"]
+    else:
+        passed = module.run_pytest(repo, ["tests"], spec, 60.0, [])["passed"]
+    assert set(passed) == {"tests/test_loop.py::test_ok"}
+    assert time.monotonic() - start < 30
+
+
+@pytest.mark.parametrize("module", [rverify, tverify])
+def test_junit_node_ids_come_from_classname(tmp_path: Path, module: Any) -> None:
+    # unittest methods inherited from a package base class report that class's file in xunit1
+    # ``file``; the node ID must still name the test module (Python-Markdown's legacy tests).
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_legacy.py").write_text("")
+    xml = tmp_path / "j.xml"
+    xml.write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_legacy.TestBasic" '
+        'name="test_x" file="pkg/test_tools.py"/></testsuite></testsuites>'
+    )
+    passed, failed = module.junit_outcomes(xml, tmp_path)
+    assert passed == {"tests/test_legacy.py::TestBasic::test_x"} and not failed
+
+
+def test_withholding_an_inherited_test_removes_it_from_its_base_class() -> None:
+    # dateutil: TZICalTest inherits its fold tests from TzFoldMixin in the same module.
+    source = (
+        "class Mixin:\n    def test_fold(self):\n        pass\n\n"
+        "class TestA(Mixin):\n    def test_own(self):\n        pass\n"
+    )
+    tree = {"tests/test_m.py": (source.encode(), False)}
+    out = withhold_tests(tree, {"tests/test_m.py::TestA::test_fold"})
+    text = out["tests/test_m.py"][0].decode()
+    assert "test_fold" not in text and "test_own" in text
+
+
+def test_keep_only_tests_treats_unittest_run_test_as_a_test() -> None:
+    source = (
+        "import unittest\n\nclass TestA(unittest.TestCase):\n    def runTest(self):\n"
+        "        pass\n\nclass TestB(unittest.TestCase):\n    def test_b(self):\n        pass\n"
+    )
+    out = cstx.keep_only_tests(source, {("TestB", "test_b")})
+    assert "runTest" not in out and "def test_b" in out

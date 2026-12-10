@@ -15,15 +15,21 @@ ws = Workspace.init("./ws")  # or Workspace.open("./ws")
 #                     executor=my_executor, sinks=[my_sink])
 
 # --- offline, model-independent ---
-ws.onboard(
+job = ws.onboard(
     ["git+https://github.com/pyparsing/pyparsing@3.3.3", "pypi:Markdown==3.11.2"], parallel=4
-)
+)  # JobHandle; visibility= is required for git, local and archive refs (D-31)
+print(job.wait())  # {"repo_ids": [...], "failed": {ref: reason}}
 print(ws.reports.onboarding())  # multi-repo summary (markdown/json)
 ws.accept(["r-pyparsing-…"])
 ws.reject(["r-…"])
 ws.set_holdout(["r-…"])
 job = ws.build_assets(families=["bugfix", "testwrite", "reconstruct"])  # JobHandle (D-28)
-job.wait()  # or poll job.status / stream job.events() / job.cancel()
+job.wait()  # {"pools": [AssetPoolSummary...], "skipped": [...]}; or poll / stream / cancel
+ws.eligibility("r-pyparsing-…")  # {family: (eligible, reason)}
+
+# --- inspect tasks before any model exists (Phase 1) ---
+specs = ws.sample_specs("bugfix", "r-pyparsing-…", n=5)  # random valid specs, default knobs
+task = ws.materialize(specs[0])  # tasks/<task_id>/ in storage + catalog record + gate events
 
 # --- batch generation: N calibrated environments for a fixed model, no session (D-34) ---
 gen = ws.generate(
@@ -88,27 +94,36 @@ Long-running methods (`onboard`, `build_assets`, `generate`, `calibrate`, `expor
 
 ## 2. CLI <a id="cli"></a>
 
+Commands marked ✓ exist today; the rest land with their phase. Every command takes `-w/--workspace`
+(default `.`) where it needs one.
+
 ```
-envloom init <ws>
-envloom onboard <ref...> [--file repos.txt] [--parallel N]
-envloom repos [list|show <repo>|accept <repo...>|reject <repo...>|holdout <repo...>]
-envloom assets build [--family bugfix] [--repo ...]
-envloom tasks [list|show <task>|materialize <variant-spec.json>|validate <task>]
-envloom session [create|resume|status|report-file <results.jsonl>|advance <version>|close] --name ...
-envloom serve --session <name> [--host --port]        # HTTP service
-envloom calibrate --profile <yaml> [--preset ...] [--budget-usd X] [--repos ...]
-envloom generate --profile <yaml> -n N [--band LO HI] [--goal G] [--families ...] [--budget-usd X]
-envloom repos curated [list|add <name...>]
-envloom jobs [list|show <id>|cancel <id>]
-envloom catalog [migrate|rebuild]
-envloom export --spec <yaml>      envloom import <dir|hf-dataset>
-envloom report [onboarding|assets|session <name>|export <packet>|datacard <packet>]
-envloom cost --plan <assets|calibrate|session> [...]   # dry run
-envloom review [queue|show|approve|reject] ...
-envloom replay --session <name> [--until-seq N]       # reproduce decisions from the event log
-envloom catalog rebuild
-envloom doctor                                        # environment checks (docker, harbor, disk, versions)
+✓ envloom init <ws> [--config envloom.yaml]
+✓ envloom onboard <ref...> [--file repos.txt] [--visibility public|private] [--parallel N]
+✓ envloom repos [list|show <repo>|accept <repo...>|reject <repo...>|holdout <repo...>|curated]
+✓ envloom assets build [--family bugfix ...] [--repo ...]
+✓ envloom tasks [sample --family F --repo R -n N [--units K]|materialize <specs.json[l]>|show <task>]
+  envloom tasks [list|validate <task>]
+✓ envloom families [list|config <name> [--schema] [-w ws]]
+✓ envloom catalog migrate          envloom catalog rebuild
+✓ envloom report [onboarding|assets|workspace|tasks] [files... | -w ws] [--json] [--out dir]
+  envloom report [session <name>|export <packet>|datacard <packet>]
+✓ envloom cost estimate [--profile ...] [--tasks N --rollouts K] [--units N --family F] [--budget X]
+✓ envloom schemas export <dir>     envloom version
+  envloom session [create|resume|status|report-file <results.jsonl>|advance <version>|close] --name ...
+  envloom serve --session <name> [--host --port]        # HTTP service
+  envloom calibrate --profile <yaml> [--preset ...] [--budget-usd X] [--repos ...]
+  envloom generate --profile <yaml> -n N [--band LO HI] [--goal G] [--families ...] [--budget-usd X]
+  envloom jobs [list|show <id>|cancel <id>]
+  envloom export --spec <yaml>      envloom import <dir|hf-dataset>
+  envloom review [queue|show|approve|reject] ...
+  envloom replay --session <name> [--until-seq N]       # reproduce decisions from the event log
+  envloom doctor                                        # environment checks (docker, harbor, disk, versions)
 ```
+
+`envloom tasks sample` is a stand-in for the teacher: it draws random valid unit sets with default
+knobs, deterministically from the workspace seed, so tasks can be built and inspected before Phase 3.
+`envloom onboard` exits with 1 if any reference failed and prints each failure's reason.
 
 ## 3. HTTP service (optional, `envloom[http]`)
 

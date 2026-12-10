@@ -175,3 +175,17 @@ def test_repo_asset_version_ignores_status() -> None:
     b = minilib_profile(status="onboarded", holdout=True)
     assert repo_asset_version(a) == repo_asset_version(b)
     assert repo_asset_version(a).startswith("ra-")
+
+
+def test_looping_mutant_rejected_by_derived_build_timeout(tmp_path: Path) -> None:
+    # One ``is_prime`` mutant loops forever; the derived per-test limit (min 1 s here instead of
+    # the verifier's 60 s) rejects it as a timeout instead of counting the hang as a kill.
+    cfg = {
+        "assets": {"qualnames": ["is_prime"], "build_timeout_min_s": 1},
+        "allow_ungrounded_hidden": True,
+    }
+    built = build_pool(tmp_path, cfg)
+    units = built.ctx.catalog.list_units()
+    timed_out = [u for u in units if "timeout" in u.rejection_reasons]
+    assert len(timed_out) == 1
+    assert built.validated()
