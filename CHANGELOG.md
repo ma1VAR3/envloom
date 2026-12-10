@@ -7,6 +7,19 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Difficulty model `irt_v1` (`envloom.difficulty.IrtModel`): unit-level IRT with one ability per policy
+  version on a random-walk chain, hierarchical unit priors from features and repo offsets, sign-constrained
+  knob effects, load term, task residual and rollout effect (Gauss–Hermite); composition rules `all`,
+  `fraction`, `opaque`; online updates plus periodic L-BFGS MAP refits with Laplace uncertainty; correlated
+  posterior samples for Thompson sampling; exact JSON state round trip. Unit features and family metadata
+  come from a `UnitInfo` lookup.
+- Per-task discounted Beta fallback and a misfit guard that blends it in when a group's rolling ECE exceeds
+  `difficulty.max_ece`.
+- Workspace-global difficulty prior `difficulty/global_prior.json` (feature weights, family parameters,
+  repo-offset distribution; no per-repo or per-unit data).
+- Calibration metrics, baselines (empirical rate, MoPPS-style Beta, logistic on n) and a time-split replay
+  harness in `envloom.difficulty`.
+- Runtime dependency: `scipy` (L-BFGS refit).
 - Storage backends: `LocalStorage` (atomic writes) and `FsspecStorage` for any fsspec URL, including
   S3-compatible stores (`envloom[s3]`), with an LRU-bounded local working-set cache for `materialize()`.
 - `SqlCatalog` on SQLAlchemy Core: SQLite (WAL) by default, PostgreSQL via `envloom[postgres]`, shipped
