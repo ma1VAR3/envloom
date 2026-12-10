@@ -19,7 +19,7 @@ class _Named:
 
 @pytest.fixture(autouse=True)
 def _clean_registry() -> Iterator[None]:
-    clear_registry()
+    clear_registry(load_entry_points=False)
     yield
     clear_registry()
 
@@ -54,3 +54,9 @@ def test_unknown_family_lists_available() -> None:
 def test_rejects_bad_names(bad: str) -> None:
     with pytest.raises(ValueError):
         register_family(_fam(bad))
+
+
+def test_entry_points_load_on_first_lookup() -> None:
+    clear_registry()
+    assert get_family("bugfix").name == "bugfix"
+    assert {"bugfix", "reconstruct", "testwrite"} <= set(list_families())

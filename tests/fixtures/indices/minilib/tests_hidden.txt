@@ -1,0 +1,10 @@
+tests/test_mathutil.py::test_mean_empty
+tests/test_stack.py::test_invalid_capacity
+tests/test_stack.py::test_len
+tests/test_stack.py::test_overflow
+tests/test_stack.py::test_peek
+tests/test_stack.py::test_peek_empty
+tests/test_stack.py::test_pop_empty
+tests/test_stack.py::test_push_pop_order
+tests/test_textutil.py::test_count_words_empty
+tests/test_textutil.py::test_slugify_empty_raises

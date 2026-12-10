@@ -30,36 +30,60 @@ Deliverable 5 (spikes S1–S3) is pending; deliverable 1 awaits owner review.
 **Exit criteria:** stubs import cleanly and type-check; schemas generated; spikes answer Q-02/Q-03/Q-04 with
 recommendations; open questions list updated.
 
-## Phase 1 — Workspace, onboarding, bugfix assets, materialization, gates (no models)
+## v0.1 milestone: the embeddable core
 
-Streams (parallel): (a) workspace/catalog/content store/seeds/LLM cache; (b) onboarding pipeline; (c) bugfix unit
-generation (mutators, gates, grounding, naturalization, equivalence); (d) materializer + verifier template + gates;
-(e) reports v0 + cost dry-run v0.
-**Exit:** 10 repos onboarded (5 known + 5 new candidates; feasibility reports); asset pools built; any variant spec
-materializes deterministically; all gates pass on sampled variants; byte-identical rebuild from seed + LLM cache.
+v0.1 is the first version others can build on. It is reached at the end of Phase 4 and includes: workspace with
+pluggable storage (local, S3-compatible) and catalog (SQLite, PostgreSQL); jobs and event sinks; onboarding of
+public, private, local and curated repos; three families (`bugfix`, `testwrite`, `reconstruct`); the difficulty
+model and teacher; online sessions **and** batch generation; the Harbor runner; export/import; the verifiers and
+SkyRL adapters; reports. API, schemas and plugin protocols are then under semver ([17 §5](17-extensibility-and-embedding.md)).
+Phases 5–6 validate and harden.
+
+## Phase 1 — Foundations, onboarding, families, materialization, gates (no models)
+
+Streams (parallel; each owns its package):
+- (a) **Foundations:** `Storage` (local + S3-compatible via fsspec), `Catalog` (SQLAlchemy: SQLite + PostgreSQL,
+  migrations), content store, event bus + JSONL/callback sinks, `JobHandle` + in-process executor, LLM client with
+  record/replay cache and tiers.
+- (b) **Sandbox + onboarding:** `SandboxBackend` on Harbor 0.27.0 (first task: docker smoke test per S1);
+  onboarding pipeline incl. private-git credentials, visibility, family eligibility, curated registry (≥ 10
+  entries: the 5 known libraries plus candidates).
+- (c) **bugfix** assets (mutators, gates, grounding, naturalization, equivalence) + materializer + verifier.
+- (d) **testwrite** and **reconstruct** assets + materializers + verifiers (share the mutation and coverage code
+  with (c)).
+- (e) Reports v0 + cost dry-run v0.
+**Exit:** 10 repos onboarded (5 known + 5 new; feasibility reports) on both local and S3-compatible storage
+(tested against a local SeaweedFS S3 container; MinIO images are no longer pullable) and both catalogs (SQLite, PostgreSQL container); asset pools for all
+three families; any variant spec materializes deterministically; all gates pass on sampled variants;
+byte-identical rebuild from seed + LLM cache.
 
 ## Phase 2 — Difficulty model and simulator
 
-IRT v1 + Beta fallback + metrics; `envloom.sim` simulated students; replay harness.
+IRT v1 + Beta fallback + metrics; `envloom.sim` simulated students; replay harness. Embedding requirements E-01–E-04,
+E-22 ([17 §6](17-extensibility-and-embedding.md)).
 **Exit:** E1 results (recovery, calibration, sensitivity); model API used by a stub teacher.
 
-## Phase 3 — Teacher, sessions, TaskSource, prefetch, runner, offline calibration
+## Phase 3 — Teacher, sessions, batch generation, runner, calibration
 
-Teacher scoring/selection/caps/overfitting detector; sessions with event log, snapshots, replay; prefetch workers;
-runner wrapping Harbor; `calibrate` with budgets; HTTP service.
-**Exit:** E2 completed; a full online session runs end to end with our runner acting as the trainer; replay
-reproduces all decisions.
+Teacher scoring/selection/caps/overfitting detector (incl. module-level holdout for few repos) and goal-driven
+family mix; sessions with event log, snapshots, replay; prefetch workers; runner on `SandboxBackend`;
+`calibrate` and **`generate`** (batch mode) with budgets; HTTP service. Embedding requirements E-05–E-15
+([17 §6](17-extensibility-and-embedding.md)).
+**Exit:** E2 completed; a full online session runs end to end with our runner acting as the trainer; batch
+generation returns N in-band tasks for a fixed profile within budget; replay reproduces all decisions.
 
-## Phase 4 — Integrations and export
+## Phase 4 — Integrations and export → **v0.1 release**
 
-Adapters (SkyRL, verifiers/prime-rl first; OpenEnv, TRL next), examples, export specs/lockfiles/packets, HF export,
-importer, data card, review hook.
-**Exit:** an example training script per supported trainer runs a few steps against a small model (can use a tiny
-model on CPU or a hosted endpoint); packets round-trip (export → open as workspace → session).
+Adapters (verifiers/prime-rl and SkyRL first; OpenEnv, TRL next), examples, export specs/lockfiles/packets, HF
+export, importer, data card, review hook, OpenTelemetry sink, plugin entry points for every interface, API
+reference docs. Embedding requirements E-16–E-21 ([17 §6](17-extensibility-and-embedding.md)).
+**Exit:** an example training script per supported trainer runs a few steps against a small model; packets
+round-trip (export → open as workspace → session); a third-party plugin example (storage or sink) works from a
+separate package; v0.1 tagged and published.
 
 ## Phase 5 — Stand-in ladder experiment (E3) and hardening
 
-**Exit:** E3 report; documentation site; v0.1 release (Apache-2.0).
+**Exit:** E3 report; documentation site; performance and scale tests (≥ 100 repos, 10⁵ units on PostgreSQL).
 
 ## Phase 6 — GPU pilot (E4)
 
@@ -67,9 +91,8 @@ model on CPU or a hosted endpoint); packets round-trip (export → open as works
 
 ## Later versions [LATER]
 
-**v1.x families:** `testwrite` (mutation-score test writing; reuses mutant pools; black-box/white-box knobs;
-anti-overfitting via semantics-preserving rewrite), `detect` promoted from test-only, `docsaudit`, `prreview`,
-`reconstruct`, `perfreg`, `repro` ([04 §7](04-family-interface.md#7-families-catalogue)).
+**v1.x families:** `detect` promoted from test-only, `docsaudit`, `prreview`, `perfreg`, `repro`, feature
+implementation, API migration ([04 §7](04-family-interface.md#7-families-catalogue)).
 **Unit sources:** history reversion; cross-function units; symptom-only bug reports as instructions.
 **Difficulty model:** multi-skill ability, 2PL, hyperparameter learning, learned feature priors with code embeddings,
 learning-progress estimation.

@@ -7,6 +7,20 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Storage backends: `LocalStorage` (atomic writes) and `FsspecStorage` for any fsspec URL, including
+  S3-compatible stores (`envloom[s3]`), with an LRU-bounded local working-set cache for `materialize()`.
+- `SqlCatalog` on SQLAlchemy Core: SQLite (WAL) by default, PostgreSQL via `envloom[postgres]`, shipped
+  Alembic migrations, bulk upserts for large unit pools.
+- Event bus with background delivery and isolated sink failures; JSONL and callback sinks; new event
+  types `job_progress`, `gate_result` and `llm_cost`.
+- In-process job executor with `JobHandle` (status, progress, wait, cooperative cancel).
+- `envloom.plugins`: backends resolve from built-in names, `envloom.<group>` entry points or
+  `module:attr` paths.
+- LLM client with record/replay cache, per-family tier/role enforcement, budgets and cost events;
+  OpenAI-compatible (OpenRouter default) and Anthropic providers. Config: `llm.pricing`,
+  `llm.providers.*.api|timeout_s|max_retries`.
+- `Workspace.init`/`Workspace.open` over pluggable backends, `accept`/`reject`/`set_holdout`, family
+  contexts over real storage and catalog; `envloom init` and `envloom catalog migrate` commands.
 - Phase 0 interface stubs: pydantic schemas for every persisted object (repo profile, unit, variant
   spec, task, target profile, rollout result, `units.json` verifier output, event log, packet
   manifest/lockfile, export spec), configuration models with YAML layering, the `Family` protocol
@@ -15,6 +29,134 @@ All notable user-visible changes are documented here. The format follows
   runner. `Workspace` methods are explicit stubs naming their phase.
 - Canonical JSON, content-addressed ID constructors, and derived-seed RNGs.
 - `envloom schemas export` and generated JSON Schemas in `schemas/`.
+- `.env.example` documenting the environment variables envloom reads.
+- Config keys for v0.1 (docs/12): `backends` (storage, catalog, sandbox, executor, sinks), `goal`,
+  `resources.local_cache_dir`/`local_cache_max_gb`, `teacher.holdout.min_repos_for_repo_holdout`,
+  default `testwrite` and `reconstruct` family entries, and `teacher.families_mix: null` (derive the
+  mix from the goal). `harbor.version` defaults to the pinned 0.27.0.
+- Phase 1 contracts: `Storage`, `Catalog`, `SandboxBackend`, `JobExecutor`/`JobHandle`, `EventSink`/
+  `EventBus` protocols; onboarding artifact schemas (`FunctionIndex`, `CoverageMap`); the `Mutant` type
+  shared by mutation-based families; `Family.eligible()`; `RepoProfile.visibility`; family contexts now
+  expose storage-backed repo artifacts and the sandbox. `UnsafeLocalSandbox` for Docker-free tests
+  only; the `minilib` fixture repository.
+- `envloom.mutation`: `LibcstMutantGenerator` with the twelve bugfix operators (formatting-preserving,
+  one function per mutant, content-hashed IDs), `semantic_rewrite` (deterministic
+  semantics-preserving rewrites for decoys and the testwrite brittleness check), and helpers to apply
+  mutants, locate/replace functions and write unified diffs.
+- The `bugfix` family (`envloom.families.bugfix.Bugfix`, entry point `bugfix`): resumable asset builds
+  (killing tests from covering tests in batched sandbox runs, visible/hidden classification, two-judge
+  doc grounding of hidden units, LLM naturalization with an equivalence check, decoy units, rejection
+  reasons), knobs `stated_count`/`hint_level`/`decoys`, masked-unit dropping, and deterministic Harbor
+  0.27.0 task directories with a separate no-network verifier writing `reward.txt`, `reward.json` and
+  `units.json`.
+- Thin task overlays: tasks carry only whole replacement files (`environment/overlay/`) plus an
+  `OverlayManifest` (`overlay.json`) on top of one base image per repository; the stdlib-only
+  `envloom.materialize.verifier_kit` (verifier, oracle patcher, `apply_overlay`, batched pytest runs)
+  is copied into tasks.
+- `envloom.gates` (build, leak scan, license, nop, oracle, run through the sandbox) and
+  `envloom.materialize.pipeline.materialize_variant`, which materializes, runs common and family gates
+  plus resources and determinism checks, and returns a `Task` record.
+- `reconstruct` task family (docs/19): removable-function units validated in the sandbox, knobs
+  `keep_docstring`, `keep_tests_visible`, `stub_style` (raise/pass/delete) and `hint_level`,
+  deterministic Harbor 0.27.0 tasks, and gates for oracle, nop, determinism, per-unit observability
+  and leaks.
+- `testwrite` task family (docs/18): held-out mutant units from any `MutantGenerator`, knobs `scope`,
+  `visibility` (white/black box), `existing_tests`, `hint_level` and `pass_threshold`, a verifier
+  with clean-run, brittleness (semantics-preserving rewrite) and mutant-kill stages, and family
+  gates. Both families register through the `envloom.families` entry points.
+- Tasks of both families ship as a thin overlay (`environment/overlay.json` plus whole replacement
+  files) on top of the repository base image instead of a full copy of the repository.
+- Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
+  onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
+  workspace summary, and task gate pass rates; written to workspace storage or local files.
+  CLI: `envloom report onboarding|assets|workspace|tasks` (JSON/JSONL inputs for now).
+- Cost dry-run v0: a packaged, dated price table (spike S3 prices, marked "verify") and token
+  assumptions, both overridable by file; estimates for rollouts (calibration or batch generation) and
+  build-time LLM roles with low/high ranges and checks against `llm.budget_usd` and a user budget;
+  `PricingRunnerCostEstimator` for `Runner.estimate_cost_usd`. CLI: `envloom cost estimate` (exits 1
+  when over budget).
+- `HarborSandbox` (backend kind `harbor`): content-addressed image builds, registry pulls and
+  isolated sessions on local Docker (copy-in, no network by default, CPU/memory/pids limits, timeouts).
+- Sandbox lifecycle API: `SandboxBackend.start(SandboxSpec) -> SandboxSession` (`exec`, `put`, `get`,
+  `stop`), `SandboxBackend.pull(ref)`, `ImageRef.registry_ref`, and the `check_network_isolation`
+  self-test every backend must pass.
+- Fixed `InfraErrorKind` vocabulary for `infra_error_kind` in rollout results, `units.json` and sandbox
+  results.
+- `HarborRunner`: runs Harbor 0.27.0 (`oracle`, `nop`, or a target profile's agent and model) on a task
+  and returns rollout results.
+- Repository onboarding (`envloom.onboarding.onboard_repo`): git/local/archive/PyPI/curated sources,
+  license detection, fork renaming, offline environment and repo base images, flaky detection,
+  per-test coverage map, function and docs indices (`DocPassage`), seeded visible/hidden split,
+  feasibility scoring and reports; resumable and deterministic. `repo_asset_version(profile)`,
+  `ensure_repo_image`, `strip_hidden_tests`.
+- Curated registry of 10 pinned public Python repositories (`list_curated`, `get_curated`,
+  `curated:<name>` refs).
+- `RepoProfile.artifact_sha256` and image fields on `RepoProfile.env`.
+
+- Workspace operations: `Workspace.onboard` and `Workspace.build_assets` run as jobs,
+  `Workspace.eligibility`, `Workspace.sample_specs` (random valid variant specs until the teacher
+  lands) and `Workspace.materialize` (stores `tasks/<task_id>/`, records the task, publishes
+  `gate_result` and `materialized`/`materialize_failed` events). Pool summaries go to
+  `assets/<repo_id>/<family>/pool.json`.
+- CLI: `envloom onboard`, `envloom repos list|show|accept|reject|holdout|curated`,
+  `envloom assets build`, `envloom tasks sample|materialize|show`, `envloom families list|config`,
+  and `-w/--workspace` for `envloom report onboarding|assets|workspace`.
+- Installed families are found without a start-up call (entry points load on first lookup).
+- One verifier/oracle contract for all families: `solution/solve.sh` and `tests/verify.py` read
+  `ENVLOOM_APP_DIR`, `ENVLOOM_TESTS_DIR` and `ENVLOOM_LOG_DIR` (Harbor paths by default).
+
+### Changed
+- testwrite and reconstruct build units through the shared verifier-kit batch runner (the separate
+  in-sandbox driver was removed): per-test timeouts derived from the clean run, parallel validation
+  containers (`build_workers`), and an optional `max_functions` cap.
+- One verifier harness (`envloom.gates.harness`) for every family: it emulates Harbor's separate
+  verifier container (only declared `artifacts` are uploaded) and checks overlay hashes; the
+  testwrite/reconstruct copy of the runner was removed.
+- `testwrite` writes agent tests to `tests/generated/` (was `tests/envloom_generated/`).
+- All families use the onboarding repo asset version (`envloom.onboarding.repo_asset_version`).
+- `WorkspaceContext.repo_image` returns the repo base image built by onboarding.
+- Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
+  the direct Anthropic provider remains available.
+
+### Fixed
+- Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
+  hold a batch until its total timeout).
+- Copies of read-only working-set trees are writable.
+- Leak scans (bugfix, testwrite) compare hidden tests class-qualified, including methods inherited
+  within the module; same-named methods of other classes no longer fail valid tasks.
+- testwrite/reconstruct verifiers derive junit node IDs from `classname`, so unittest tests whose
+  methods live in a package base class are graded (every Python-Markdown test counted as a regression).
+- Build-time test runs stop at the first per-test timeout and report `timeout` (a looping candidate
+  no longer runs every covering test into the limit; it is rejected either way).
+- testwrite oracles only relocate killing tests that work from `output_dir`; units without such a
+  test are rejected at build time instead of producing invalid tasks.
+- testwrite and reconstruct verifiers enforce the per-test timeout without `pytest-timeout`, like
+  the bugfix kit (looping agent code no longer holds the verifier until its total timeout).
+- The reconstruct verifier runs the onboarded suite files and continues past collection errors; one
+  uncollectable module (e.g. missing submodule data) no longer turns every test into a regression.
+- Test runners no longer pass `-o pythonpath=…`, which crashes pytest < 8 on repositories without a
+  pytest ini section (every test of such a repo, e.g. tomlkit, failed on clean code).
+- Bugfix asset builds derive the per-test timeout from the clean baseline run (min 10 s) and reject
+  mutants whose tests hang instead of counting the hang as a kill (minilib default build: 490 s → 90 s).
+- The verifier kit and the reconstruct verifier run exactly the onboarded tests. Tests that are in the
+  same files but were never onboarded (e.g. thousands of stress parametrizations) are deselected, so
+  they no longer exceed the clean-run timeout.
+- Onboarding replaces symlinks in the fork with copies of their in-tree targets, or drops them.
+  Storage drops symlinks, so the stored fork hashed differently and every env image rebuild
+  was rejected.
+- Gate emulation adds the files the repo base image build writes under `/app` (e.g. an
+  install-time `_version.py`, recorded as `base/generated.json`). Version-check tests no longer
+  fail the oracle gates.
+- testwrite withholding removes an inherited test from the base class that defines it, as
+  onboarding does for hidden tests. Mixin tests (dateutil's `TzFoldMixin`) no longer leak.
+- Test groups put an overriding test method in the group of the base definition it overrides.
+  Hiding only the override left the node ID collecting the base method (pyparsing's packrat
+  test classes), which failed the bugfix leak gate.
+- testwrite oracle files drop unittest `runTest` methods that are not oracle tests. pytest
+  collects them, so they ran in the oracle's clean run.
+
+### Removed
+- `resources.docker_backend` (replaced by `backends.sandbox`).
 
 ## [0.0.1] - 2026-11-30
 

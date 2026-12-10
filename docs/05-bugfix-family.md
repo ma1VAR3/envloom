@@ -31,6 +31,9 @@ changed iteration order/early `break`; changed string formatting/escaping. Each 
 2. **Killed by ≥ 1 non-flaky test** in the full suite (visible ∪ hidden). Record the killing test set `K_u`.
 3. **Not equivalent / not trivial**: killing tests fail for a behavioral reason, not import error or timeout
    (timeouts → reject; they make verification slow and noisy).
+   **[DEFAULT]** At build time the per-test timeout is derived from the clean baseline run
+   (`max(10 s, 5 × clean-suite time)`, capped at the verifier's 60 s), so looping mutants cost seconds, not a
+   minute per test. A failing covering run that reaches the timeout counts as a timeout, not a kill.
 4. **Observability class**: `visible` if `K_u ∩ visible ≠ ∅`, else `hidden`.
 5. **Grounding (hidden units)** ([D-17](00-vision-and-decisions.md#d-17)): find a doc passage that the mutated
    behavior contradicts, as a **verbatim quote ≤ 300 chars** from the docs index (Sphinx/Markdown docs or
@@ -52,17 +55,41 @@ changed iteration order/early `break`; changed string formatting/escaping. Each 
 
 ```
 evidence: {
-  op: str, source: str,
-  patch: "payload/<unit>/bug.patch",         # clean → buggy (naturalized)
-  fix_patch: "payload/<unit>/fix.patch",     # buggy → clean (for oracle)
-  killing_tests: {visible: [...], hidden: [...]},
-  grounding: {passage_id, quote, judges: [{model, verdict, span}], verified: bool} | null,
+  candidate_id: str,                         # raw mutant id (m-…) or decoy id (d-…); resumability key
+  op: str, source: "ast_mutation" | "rewrite",
+  mutant: Mutant | absent,                   # raw libcst mutant (envloom.mutation.Mutant)
+  edit: {file, qualname, line_start, line_end, clean, shipped},   # whole-function text, clean → shipped
+  patch: str, fix_patch: str,                # unified diffs clean → buggy and back (inline)
+  covering_tests: [...],
+  killing_tests: {visible: [...], hidden: [...]},                  # bug units
+  grounding: {passage_id, quote, source, kind, judges: [{model, verdict, passage_id, span}], verified} | null,
   naturalized: bool, equivalence: {passed: bool, failing_set_hash: str},
-  clean_function_ast_hash: str
+  clean_function_ast_hash: str, shipped_function_ast_hash: str,
+  rewrites: [...]                            # decoy units
 }
 features: {op, observability, fn_loc, fn_complexity, fn_public, fn_callers, n_killing_visible, n_killing_hidden,
-           doc_source (sphinx|docstring|example), missing_behavior: bool, probe_score?: float, repo_id}
+           doc_source, missing_behavior: bool, naturalized: bool, grounded: bool, probe_score?: float, repo_id}
 ```
+
+[DEFAULT, Phase 1] Payloads are stored **inline** in `evidence` (build contexts persist units through
+`ctx.save_units`, not files). A unit's edit is the full text of its function, so applying, partially
+fixing and AST-comparing units never depends on line offsets of other units. Unit IDs hash
+`{kind, file, qualname, clean, shipped}`; the repo asset version hashes the profile without
+`status`/`holdout`/`timings` plus the onboarding tool version.
+
+Asset-build limits [DEFAULT]: `assets.max_candidates_per_function: 6` raw mutants are tested per
+function (sampled round-robin over operators with the derived RNG), at most
+`assets.max_units_per_function: 3` are kept, one decoy per function (`assets.decoys: true`). A clean
+baseline run excludes tests that fail on clean code. Infrastructure failures are not saved, so the
+next build retries them. Grounding passages are the docs-index passages naming the function plus the
+function's own docstring (`docstring:<file>::<qualname>`); the two judges must cite the same passage and
+overlapping quotes (the shorter is kept) that occur verbatim.
+
+**Decoys** [DEFAULT]: a decoy is a unit of kind `decoy` built from a semantics-preserving rewrite
+(`envloom.mutation.semantic_rewrite`: `invert_if`, `mirror_compare`, else `rename_locals`) whose covering
+tests all pass. A variant lists its decoy units in `unit_ids` and `knobs.decoys` must equal their count.
+The verifier marks a decoy solved when its covering tests pass or its function is unchanged (shipped or
+clean AST); breaking it also counts its failing tests as regressions.
 
 ### 1.4 Probe score (optional feature)
 
@@ -94,19 +121,29 @@ rollouts. Off by default (Tier 1 cost); `features.probe: true` enables it.
 
 ## 3. Materialized task layout (Harbor)
 
+The generic overlay layout of [04 §3a](04-family-interface.md#task-layout) [DEFAULT]:
+
 ```
 tasks/<task_id>/
   instruction.md            # ticket text (template + knobs); no unit info except what hints allow
-  task.toml                 # Harbor config; artifacts = ["/app/<pkg>"]; separate verifier env, no network
-  environment/Dockerfile    # FROM pinned base image; COPY buggy fork (package, docs, VISIBLE tests only)
+  task.toml                 # schema 1.4; artifacts = ["/app/<package_dir>", "/app/<test dirs>"];
+                            # separate no-network verifier; explicit cpus/memory/storage everywhere
+  environment/Dockerfile    # FROM <repo base image>; COPY overlay/ /app/
+  environment/overlay.json  # OverlayManifest
+  environment/overlay/...   # whole buggy files (every file touched by a bug or decoy unit)
   tests/
-    Dockerfile              # verifier image: base + hidden tests + verifier
-    test.sh                 # runs verify.py; always writes reward.txt
-    verify.py               # see §4
-    units.json.tmpl         # unit list (ids, files, qualnames, killing tests, clean AST hashes) — verifier side only
-    hidden/                 # hidden tests (+ visible copies — verifier uses its own pristine test copies)
-  solution/solve.sh         # applies combined fix.patch (git apply); oracle
+    Dockerfile              # FROM <repo base image>; cp -a /app /opt/base_app; COPY . /tests/
+    test.sh, verify.py, verifier_kit.py
+    verifier_config.json    # units (ids, kind, file, qualname, killing/watch tests, clean and shipped
+                            # function text), all test ids, reward settings, shipped visible tests and hashes
+    pristine/<test files>   # pristine copies of every test file (hidden tests included)
+  solution/solve.sh         # runs solve.py: applies fix.patch (combined fix of bug units; decoys stay)
+  solution/fix.patch, solve.py, verifier_kit.py
 ```
+
+`[agent]` network defaults to `public` because installed agents call their model API from inside the
+container (`families.bugfix.agent.network_mode`) [DEFAULT]. `families.bugfix.environment.base_image`
+overrides the base image reference (fixtures, custom images).
 
 Instruction template [DEFAULT, derived from the prior project, see archive sample `bugfix3-xxxl-s1`]:
 > *Ticket: behavior regressions in `<pkg>` after a bad merge.* … "Documented" means what `/app/docs/` and the
@@ -138,12 +175,40 @@ Variants of wording MAY be generated (Tier 1) for diversity, cached per `(templa
 8. Known residual risk: agent code executes at import time inside the verifier. Mitigations: no network, resource
    limits, read-only test copies, no secrets in the verifier environment ([11](11-quality-and-reports.md#anti-hacking)).
 
+**Implementation notes [DEFAULT, Phase 1]** (`envloom.materialize.verifier_kit`):
+- The graded tree is the verifier image's pristine copy of the base `/app` (`/opt/base_app`, taken at
+  image build, before Harbor copies artifacts over `/app`) + `tests/pristine` + the agent's package
+  directory (with the step-1 exclusions and symlinks dropped).
+- pytest gets the test **files**, not node IDs: with node IDs, agent code that breaks an import makes
+  pytest exit with a usage error ("found no collectors"), which would look like an infra error.
+  Requested tests that are not reported (collection errors) count as failing.
+- `addopts` is cleared and `--continue-on-collection-errors` is set. `--noconftest` is used only when the
+  graded tree has no `conftest.py` (agent conftests are already stripped, so any remaining one is
+  pristine and repositories that need fixtures keep working). `--timeout` is passed when
+  `pytest-timeout` is installed in the image.
+- Infra kinds: missing artifact → `missing_output`; overall pytest timeout → `verifier_timeout`;
+  no junit, pytest internal/usage error, no tests collected or a grader crash → `verifier_crash`.
+- `signals`: `stripped_files` (conftest/sitecustomize/.pth found in the artifact), `tests_modified` and
+  `tests_modified_files` (agent's visible tests vs. shipped hashes; `/app/<test dirs>` are artifacts
+  for this reason only).
+- `reward.txt` holds the default-mode reward; `vector` mode writes the fraction there.
+- Build-time test runs use the same code (`verifier_kit.run_batch` inside the sandbox), batching all
+  candidates of one function into one sandbox call.
+
 ## 5. Family-specific gates at materialization
 
 Common gates ([11](11-quality-and-reports.md#gates)) plus: oracle (combined fix) → reward 1; nop → reward 0 and
 every unit `unsolved`; per-unit observability (§2); **partial oracle** (apply all fixes except one random unit) →
 exactly that unit unsolved; leak scan of instruction, environment and visible tree for unit ids, `bugs`,
 fix patches, mutation markers; determinism (verifier run twice on nop and oracle gives identical units.json).
+
+Implemented [DEFAULT, Phase 1] as `unit_nop` (bug units unsolved, decoys solved), `partial_oracle` (the
+left-out unit is chosen with `rng("gates", variant_id, "partial_oracle")`) and `bugfix_leak` (no hidden
+test definitions or clean function text in the agent's `/app`). The per-unit observability check runs
+during materialization: one sandbox batch runs the union of killing tests on the combined variant and,
+per unit, its killing tests with every other unit applied; units whose fix flips none of their killing
+tests are masked and dropped (re-derived spec, note in `MaterializeResult.notes`) or the spec is
+rejected (`interaction.on_masked: reject`).
 
 ## 6. Lessons carried over from the prior project
 

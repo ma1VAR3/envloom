@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, TypeAdapter
 
+from envloom.schemas.assets import CoverageMap, DocPassage, FunctionIndex, FunctionRecord
 from envloom.schemas.events import EVENT_ADAPTER, Event
 from envloom.schemas.export import ExportSpec
 from envloom.schemas.packet import DifficultyEstimate, Lockfile, ManifestEntry, PacketInfo
@@ -23,9 +24,13 @@ from envloom.schemas.verifier import VerifierOutput
 
 __all__ = [
     "EVENT_ADAPTER",
+    "CoverageMap",
     "DifficultyEstimate",
+    "DocPassage",
     "Event",
     "ExportSpec",
+    "FunctionIndex",
+    "FunctionRecord",
     "GateResult",
     "Lockfile",
     "ManifestEntry",
@@ -55,6 +60,9 @@ _MODELS: dict[str, type[BaseModel]] = {
     "lockfile": Lockfile,
     "packet_info": PacketInfo,
     "export_spec": ExportSpec,
+    "function_index": FunctionIndex,
+    "coverage_map": CoverageMap,
+    "doc_passage": DocPassage,
 }
 
 

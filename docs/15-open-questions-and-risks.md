@@ -15,6 +15,10 @@
 | Q-09 | Grounding judges: which two model families give the best agreement/cost | Measure on the 5 known repos against the prior project's audited set | Phase 1 |
 | Q-10 | Do trainers commonly support eval-only probes inside RL loops; if not, what fallback for the holdout detector | **Answered by [S2](spikes/S2-trainer-integrations.md):** no trainer exposes eval-only probes; default to user-supplied held-out evals ([07 §5](07-teacher-sampler.md#overfitting-detector)) | Phase 3 |
 | Q-11 | Packaging of task images for labs (registry pushes vs build-from-Dockerfile) | **Mostly answered by [S1](spikes/S1-harbor.md)/[S2](spikes/S2-trainer-integrations.md):** support both Dockerfile and pushed `docker_image` (verifiers requires a pullable image); registry is user-configured | Phase 4 |
+| Q-12 | Contents of the curated public-repo registry (D-31): which repos, pinned refs, how often re-vetted | Start with the 5 known libraries + Q-07's picks; grow via onboarding reports | Phase 1 |
+| Q-13 | Minimum repo profile envloom should accept (no prose docs, few tests, applications rather than libraries) and what each family needs | Measure eligibility across ~20 diverse repos incl. applications; adjust thresholds per family | Phase 1 |
+| Q-14 | Is SQLAlchemy enough for all catalog targets, or do some (e.g. SQL services reachable only over HTTP) need custom `Catalog` implementations? | Keep the `Catalog` protocol narrow so custom implementations stay small; document it | Phase 1 |
+| Q-15 | Large private codebases: monorepos, multi-package repos, slow test suites | Sharding by package; test-selection by coverage; per-repo time budgets | Phase 3–5 |
 
 ## Risks
 

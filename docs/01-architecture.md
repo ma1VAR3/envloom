@@ -59,6 +59,11 @@ then export packets.
 | `reports` | Onboarding/asset/session/export reports, data card, cost dry-run, review queue | [11](11-quality-and-reports.md) |
 | `sim` | Simulated students and replay harness for testing the difficulty model and teacher offline | [13](13-evaluation-plan.md) |
 | `cli` | `envloom …` commands mirroring the Python API | [08](08-api-and-integrations.md#cli) |
+| `storage` | `Storage` protocol; local and S3-compatible implementations (fsspec); local working-set cache | [17 §2.1](17-extensibility-and-embedding.md) |
+| `catalog` | `Catalog` protocol; SQLAlchemy Core implementation for SQLite and PostgreSQL; migrations | [17 §2.2](17-extensibility-and-embedding.md) |
+| `sandbox` | `SandboxBackend` protocol; Harbor + Docker implementation | [17 §2](17-extensibility-and-embedding.md) |
+| `jobs` | `JobHandle`, `JobExecutor` protocol; in-process executor | [17 §2.3](17-extensibility-and-embedding.md) |
+| `events` | Event bus, `EventSink` protocol; JSONL, callback and OpenTelemetry sinks | [17 §2.4](17-extensibility-and-embedding.md) |
 
 **Dependency rule:** `core` packages (`workspace`, `difficulty`, `teacher`, `session`, `materialize`, `gates`,
 `export`, `reports`) MUST NOT import from a specific family. Families depend on core, never the reverse.
@@ -75,15 +80,24 @@ envloom/
     seeding.py             # derived seeds / RNGs (09 §2)
     schemas/               # pydantic models of every persisted/API object (02 §4); JSON Schemas -> /schemas
     config/                # pydantic config models + YAML loading + presets/
-    workspace/             # layout, catalog (sqlite), locks, content store
+    workspace/             # Workspace facade, layout (keys inside Storage)
+    storage/               # Storage protocol; local + S3-compatible (fsspec); local working-set cache
+    catalog/               # Catalog protocol; SQLAlchemy Core (SQLite, PostgreSQL); migrations
+    sandbox/               # SandboxBackend protocol; Harbor + Docker implementation
+    jobs/                  # JobHandle, JobExecutor protocol, in-process executor
+    events/                # event bus, EventSink protocol; JSONL, callback, OpenTelemetry sinks
     onboarding/            # fetch, license, env build, tests, flaky, coverage, docs index, fn index, rename
     families/
       base.py              # Family protocol, contexts, Gate, CompositionRule, RewardDistribution
       composition.py       # built-in composition rules (all, fraction, k_of_n, opaque)
       registry.py          # registration + `envloom.families` entry-point discovery
       bugfix/              # v1 family (assets, mutators, naturalize, grounding, materialize, verifier template)
-      detect/              # test-only second family (reuses bugfix units)
+      testwrite/           # v0.1: tests scored by held-out mutation kill rate (docs/18)
+      reconstruct/         # v0.1: re-implement removed functions (docs/19)
+      detect/              # test-only family (reuses bugfix units)
       imported/            # opaque Harbor tasks as single-unit family
+    mutation/              # mutant type + libcst mutation operators shared by bugfix and testwrite (a library,
+                           # not a family; the core does not import it)
     materialize/           # builders, workers, prefetch buffer
     gates/                 # validation gates and anti-hacking probes
     runner/                # Harbor wrapper, backends, offline calibration
@@ -109,8 +123,8 @@ envloom/
 | Packaging | `uv` + `pyproject.toml` | Fast, lockfile, reproducible |
 | Data models | pydantic v2 | Validation + JSON schema export for the HTTP API |
 | CLI | typer | Mirrors the Python API with little code |
-| Catalog | SQLite (WAL mode) | Zero-ops, single file, concurrent readers; good to ~10⁶ rows |
-| Content store | Files addressed by SHA-256 under the workspace | Simple, rsync-able, deduplicated |
+| Catalog | SQLAlchemy Core: SQLite (WAL mode, default) and PostgreSQL (`envloom[postgres]`); Alembic migrations | Zero-ops by default; scales to hundreds of repos and concurrent jobs (D-26) |
+| Content store | `fsspec`: local filesystem (default) or any S3-compatible object store (`envloom[s3]`); SHA-256 addressed | Shared, durable storage without forking (D-25) |
 | Event log | JSONL, append-only, one file per session (+ periodic snapshots) | Replayable, mergeable across workers |
 | Code transforms | `libcst` | Preserves formatting/comments; needed for natural-looking mutations and renames |
 | Coverage | `coverage.py` with dynamic contexts per test | Maps tests ↔ lines/functions |
@@ -118,10 +132,10 @@ envloom/
 | Containers | Docker via Harbor; Harbor backends for cloud sandboxes | [D-03](00-vision-and-decisions.md#d-03) |
 | Numerics | numpy, scipy (optimization, sparse) | Difficulty model inference without heavy deps |
 | HTTP server | FastAPI + uvicorn (optional extra) | Typed endpoints from pydantic models |
-| LLM clients | Official provider SDKs behind our `llm` interface (Anthropic SDK for Claude; OpenAI-compatible client for open-model providers) | Tiered usage + record/replay |
+| LLM clients | `httpx` speaking OpenAI-compatible chat completions (OpenRouter default, vLLM, gateways) and the Anthropic Messages API, behind our `llm` interface | Tiered usage + record/replay; no vendor SDKs; tests inject a mock transport |
 | Logging/metrics | stdlib logging; optional W&B / MLflow sinks | Labs already use these |
 
-Optional extras: `envloom[http]`, `envloom[skyrl]`, `envloom[verifiers]`, `envloom[openenv]`, `envloom[trl]`,
+Optional extras: `envloom[s3]`, `envloom[postgres]`, `envloom[otel]`, `envloom[http]`, `envloom[skyrl]`, `envloom[verifiers]`, `envloom[openenv]`, `envloom[trl]`,
 `envloom[wandb]`.
 
 ## 6. Concurrency and process model

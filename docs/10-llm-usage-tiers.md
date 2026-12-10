@@ -18,27 +18,29 @@ Toggles are per family and per role, in config ([12](12-config-reference.md)):
 
 ```yaml
 llm:
-  providers:
+  providers:                       # default: OpenRouter, so one key covers Claude and open models
+    openrouter: {base_url: "https://openrouter.ai/api/v1", api_key_env: OPENROUTER_API_KEY}
     anthropic: {api_key_env: ANTHROPIC_API_KEY}
-    openai_compatible: {base_url: "https://openrouter.ai/api/v1", api_key_env: OPENROUTER_API_KEY}
-  defaults: {provider: anthropic, model: claude-haiku-5-5, max_tokens: 4096}
+  defaults: {provider: openrouter, model: anthropic/claude-haiku-5.5, max_tokens: 4096}
   cache: {mode: record}            # record | replay | refresh
   budget_usd: 10                   # hard cap for build-time LLM use per command
 families:
   bugfix:
     llm:
-      grounding_judges: {enabled: true, models: [claude-haiku-5-5, claude-sonnet-5-5], require_agreement: true}  # Tier 1
-      naturalize:       {enabled: true, model: claude-sonnet-5-5}   # Tier 1
+      grounding_judges: {enabled: true, models: [anthropic/claude-haiku-5.5, qwen/qwen3.8-27b], require_agreement: true}  # Tier 1; different model families
+      naturalize:       {enabled: true, model: anthropic/claude-sonnet-5.5}   # Tier 1
       instruction_variants: {enabled: false}                        # Tier 1
       probe_feature:    {enabled: false}                            # Tier 1
-      author_units:     {enabled: false, model: claude-sonnet-5-5, share: 0.3}   # Tier 2
+      author_units:     {enabled: false, model: anthropic/claude-sonnet-5.5, share: 0.3}   # Tier 2
       reward_judge:     {enabled: false}                            # Tier 3 (not applicable to bugfix)
 onboarding:
   llm_env_helper: {enabled: true}                                   # Tier 1
 ```
 
-Model IDs above are examples (current Claude IDs per Nov 2026: `claude-haiku-5-5`, `claude-sonnet-5-5`,
-`claude-opus-5-5`); any provider can be configured. Defaults SHOULD favor the cheapest model that passes the
+Model IDs above are OpenRouter slugs (`anthropic/claude-haiku-5.5`, `qwen/qwen3.8-27b`, …). With the direct
+`anthropic` provider use Anthropic IDs (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`). Any provider can
+be configured. Keys are read only from the environment variable named in `api_key_env`. For local development keep
+them in a git-ignored `.env` (template: `.env.example`) and run `uv run --env-file .env …`. Defaults SHOULD favor the cheapest model that passes the
 deterministic checks; the second grounding judge SHOULD be a different model family than the first to reduce
 correlated errors (verify availability).
 

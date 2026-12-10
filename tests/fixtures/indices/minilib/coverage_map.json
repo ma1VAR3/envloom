@@ -1,0 +1,366 @@
+{
+ "files": {
+  "src/minilib/mathutil.py": {
+   "10": [
+    0,
+    1,
+    2,
+    4
+   ],
+   "11": [
+    4
+   ],
+   "12": [
+    0,
+    1,
+    2
+   ],
+   "13": [
+    1
+   ],
+   "14": [
+    0,
+    2
+   ],
+   "19": [
+    20,
+    21,
+    22
+   ],
+   "20": [
+    20,
+    21
+   ],
+   "21": [
+    20,
+    22
+   ],
+   "22": [
+    20,
+    22
+   ],
+   "23": [
+    20,
+    22
+   ],
+   "24": [
+    20,
+    22
+   ],
+   "29": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "30": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "31": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "32": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "33": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "34": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "35": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "36": [
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "8": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "9": [
+    3
+   ]
+  },
+  "src/minilib/stack.py": {
+   "10": [
+    24,
+    25,
+    26,
+    27,
+    28,
+    29
+   ],
+   "11": [
+    24,
+    25,
+    26,
+    27,
+    28,
+    29
+   ],
+   "15": [
+    24,
+    25,
+    26,
+    29
+   ],
+   "16": [
+    25
+   ],
+   "17": [
+    24,
+    25,
+    26,
+    29
+   ],
+   "21": [
+    28,
+    29
+   ],
+   "22": [
+    28
+   ],
+   "23": [
+    29
+   ],
+   "24": [
+    29
+   ],
+   "25": [
+    29
+   ],
+   "29": [
+    26,
+    27
+   ],
+   "30": [
+    26,
+    27
+   ],
+   "31": [
+    26
+   ],
+   "34": [
+    24,
+    26
+   ],
+   "8": [
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29
+   ],
+   "9": [
+    23
+   ]
+  },
+  "src/minilib/textutil.py": {
+   "10": [
+    32,
+    33,
+    34,
+    35
+   ],
+   "11": [
+    32,
+    33,
+    34,
+    35
+   ],
+   "12": [
+    34
+   ],
+   "13": [
+    32,
+    33,
+    35
+   ],
+   "18": [
+    36,
+    37,
+    38,
+    39,
+    40
+   ],
+   "19": [
+    40
+   ],
+   "20": [
+    36,
+    37,
+    38,
+    39
+   ],
+   "21": [
+    38,
+    39
+   ],
+   "22": [
+    36,
+    37
+   ],
+   "23": [
+    36,
+    37
+   ],
+   "28": [
+    30,
+    31
+   ],
+   "29": [
+    30,
+    31
+   ],
+   "30": [
+    30,
+    31
+   ],
+   "31": [
+    30
+   ],
+   "32": [
+    30,
+    31
+   ]
+  }
+ },
+ "repo_id": "r-minilib-00000000",
+ "schema_version": 1,
+ "tests": [
+  "tests/test_mathutil.py::test_clamp_bounds_inclusive",
+  "tests/test_mathutil.py::test_clamp_high",
+  "tests/test_mathutil.py::test_clamp_inside",
+  "tests/test_mathutil.py::test_clamp_invalid_range",
+  "tests/test_mathutil.py::test_clamp_low",
+  "tests/test_mathutil.py::test_is_prime_false[-3]",
+  "tests/test_mathutil.py::test_is_prime_false[0]",
+  "tests/test_mathutil.py::test_is_prime_false[100]",
+  "tests/test_mathutil.py::test_is_prime_false[15]",
+  "tests/test_mathutil.py::test_is_prime_false[1]",
+  "tests/test_mathutil.py::test_is_prime_false[25]",
+  "tests/test_mathutil.py::test_is_prime_false[4]",
+  "tests/test_mathutil.py::test_is_prime_false[9]",
+  "tests/test_mathutil.py::test_is_prime_true[11]",
+  "tests/test_mathutil.py::test_is_prime_true[13]",
+  "tests/test_mathutil.py::test_is_prime_true[2]",
+  "tests/test_mathutil.py::test_is_prime_true[3]",
+  "tests/test_mathutil.py::test_is_prime_true[5]",
+  "tests/test_mathutil.py::test_is_prime_true[7]",
+  "tests/test_mathutil.py::test_is_prime_true[97]",
+  "tests/test_mathutil.py::test_mean",
+  "tests/test_mathutil.py::test_mean_empty",
+  "tests/test_mathutil.py::test_mean_single",
+  "tests/test_stack.py::test_invalid_capacity",
+  "tests/test_stack.py::test_len",
+  "tests/test_stack.py::test_overflow",
+  "tests/test_stack.py::test_peek",
+  "tests/test_stack.py::test_peek_empty",
+  "tests/test_stack.py::test_pop_empty",
+  "tests/test_stack.py::test_push_pop_order",
+  "tests/test_textutil.py::test_count_words",
+  "tests/test_textutil.py::test_count_words_empty",
+  "tests/test_textutil.py::test_slugify_basic",
+  "tests/test_textutil.py::test_slugify_collapses_runs",
+  "tests/test_textutil.py::test_slugify_empty_raises",
+  "tests/test_textutil.py::test_slugify_strips_edges",
+  "tests/test_textutil.py::test_truncate_custom_suffix",
+  "tests/test_textutil.py::test_truncate_cuts",
+  "tests/test_textutil.py::test_truncate_exact_width",
+  "tests/test_textutil.py::test_truncate_fits",
+  "tests/test_textutil.py::test_truncate_width_too_small"
+ ]
+}

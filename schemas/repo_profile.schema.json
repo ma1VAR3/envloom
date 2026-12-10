@@ -73,7 +73,7 @@
     },
     "EnvInfo": {
       "additionalProperties": false,
-      "description": "Container environment of the repository.",
+      "description": "Container environment of the repository.\n\nTwo images (``docs/03`` \u00a72 step 3): the **env image** holds dependencies only and runs\nonboarding's own test runs; the **repo base image** (``repo_image_*``) is ``FROM`` the env image\nplus the clean renamed fork at ``/app`` with visible tests only. Task images and verifiers\nstart from the repo base image.",
       "properties": {
         "base_image_digest": {
           "title": "Base Image Digest",
@@ -83,6 +83,18 @@
           "title": "Dockerfile Sha256",
           "type": "string"
         },
+        "env_image_tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Env Image Tag"
+        },
         "network": {
           "default": "none",
           "enum": [
@@ -91,6 +103,42 @@
           ],
           "title": "Network",
           "type": "string"
+        },
+        "repo_dockerfile_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo Dockerfile Sha256"
+        },
+        "repo_image_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo Image Digest"
+        },
+        "repo_image_tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo Image Tag"
         }
       },
       "required": [
@@ -464,6 +512,13 @@
   "additionalProperties": false,
   "description": "Result of onboarding one repository at a pinned version.",
   "properties": {
+    "artifact_sha256": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Artifact Sha256",
+      "type": "object"
+    },
     "coverage": {
       "$ref": "#/$defs/CoverageInfo"
     },
@@ -540,6 +595,15 @@
     },
     "tool_version": {
       "title": "Tool Version",
+      "type": "string"
+    },
+    "visibility": {
+      "default": "public",
+      "enum": [
+        "public",
+        "private"
+      ],
+      "title": "Visibility",
       "type": "string"
     }
   },

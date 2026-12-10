@@ -31,7 +31,7 @@ NOT change meaning.
 | Object | ID format | Derivation |
 |---|---|---|
 | Repo | `r-<slug>-<sha8>` | slug from name; sha8 = first 8 hex of SHA-256 over (source URL, pinned ref, source archive hash) |
-| Repo asset version | `ra-<sha12>` | hash of RepoProfile content + onboarding code version |
+| Repo asset version | `ra-<sha12>` | `envloom.onboarding.repo_asset_version(profile)`: hash of the content-defining profile fields (repo_id, pinned source, visibility, fork, env/image identities, split seed/ratio, artifact hashes) + `ONBOARDING_VERSION`; excludes status, holdout, timings, retrieval time, tool version and measurements |
 | Unit | `u-<sha12>` | hash of (repo asset version, family, unit payload — e.g. final patch, metadata that affects behavior) |
 | Variant spec | `vs-<sha16>` | hash of canonical JSON `{repo_asset_version, family, family_version, sorted unit ids, knobs}` |
 | Task | `t-<sha16>` | hash of the materialized directory tree (sorted paths + file bytes), excluding volatile files |
@@ -46,6 +46,11 @@ re-run with identical inputs it MUST produce the identical task ID ([09](09-repr
 
 ## 3. Workspace layout
 
+The layout below is a set of **keys inside the workspace's `Storage`** ([D-25](00-vision-and-decisions.md#d-25)),
+which is a local directory by default and may be an S3-compatible bucket prefix. The catalog lives in the
+configured `Catalog` backend ([D-26](00-vision-and-decisions.md#d-26)). `catalog.sqlite` appears in the
+workspace only with the default SQLite catalog.
+
 ```
 ws/
   envloom.yaml                    # workspace config (see 12-config-reference.md)
@@ -54,8 +59,10 @@ ws/
     profile.json                  # RepoProfile
     source/                       # pristine pinned source (read-only)
     fork/                         # renamed fork, clean ("gold") state
-    env/                          # Dockerfile(s), lock files, image digest record
-    indices/                      # tests.json, coverage.sqlite, docs_index.jsonl, functions.jsonl
+    env/                          # env image: Dockerfile (context = fork/), lock.txt, setup.json
+    base/                         # repo base image: Dockerfile (FROM env image), context/ (fork w/o hidden tests)
+    indices/                      # function_index.json, coverage_map.json, tests_{all,visible,hidden}.txt,
+                                  # docs_index.jsonl (envloom.schemas.assets; coverage.sqlite optional)
     reports/onboarding.md|json
   assets/<repo_id>/<family>/
     pool.json                     # pool metadata, generator version, stats
@@ -81,7 +88,7 @@ ws/
 > `/schemas`). The code is normative for exact types and validators; this section explains intent. If they
 > disagree, fix one of them in the same PR. Field additions made during Phase 0: `RepoProfile.name`,
 > `PolicyAdvanced.parent_version`, `ProposalPayload.policy_version`, `MaterializeFailed.reason`,
-> `VerifierOutput.signals`; `TestSplit` stores file references (`visible_file`, `hidden_file`) rather than inline lists.
+> `VerifierOutput.signals`, `RepoProfile.visibility` (Phase 1); `TestSplit` stores file references (`visible_file`, `hidden_file`) rather than inline lists.
 
 ### 4.1 RepoProfile
 ```
@@ -92,7 +99,8 @@ RepoProfile:
   license: {spdx: str, files: [str], permissive: bool, notes: str}
   python: {version: str, requires: [str]}           # pinned dependency set (lock)
   fork: {namespace: str, rename_map: {old: new}}    # D-24
-  env: {base_image_digest: str, dockerfile_sha256: str, network: "none"|"allowlist"}
+  env: {base_image_digest: str, dockerfile_sha256: str, network: "none"|"allowlist",
+        env_image_tag, repo_image_tag, repo_image_digest, repo_dockerfile_sha256}   # 03 §2 step 3
   tests: {runner: "pytest", total: int, collected_ids_file: str, runtime_s: float,
           flaky: [test_id], excluded: [test_id], clean_pass_rate: float}
   split: {visible: [test_id] | file_ref, hidden: [test_id] | file_ref, seed: int, ratio: float}
@@ -102,9 +110,11 @@ RepoProfile:
   functions: {index_file: str, count: int, public: int}
   size: {loc: int, files: int, modules: int}
   feasibility: {score: float, checks: [{name, passed, value, threshold, note}], recommendation: "accept"|"review"|"reject"}
+  visibility: "public"|"private"                    # docs/17 §3 (renaming and license defaults)
   status: "onboarded"|"accepted"|"rejected"|"failed"
   holdout: bool                                     # D-09: reserved for overfitting detection
   timings: {...}; tool_version: str
+  artifact_sha256: {artifact_name: sha256}          # onboarding artifacts; part of the repo asset version
 ```
 
 ### 4.2 Unit (family-agnostic envelope)
@@ -172,12 +182,31 @@ RolloutResult:
   reward: float | null                 # as computed by the verifier for the configured mode
   units: [{unit_id, outcome: "solved"|"unsolved"|"error"}]   # from units.json
   regressions: int
-  infra_error: bool; infra_error_kind: str | null            # D-18: excluded from learning
+  infra_error: bool; infra_error_kind: InfraErrorKind | null # D-18: excluded from learning
   usage: {steps: int|null, input_tokens: int|null, output_tokens: int|null, wall_s: float|null, cost_usd: float|null}
   is_eval_only: bool                   # true for held-out probes (not used for gradient)
   trajectory_ref: str | null           # optional pointer to stored trajectory
   timestamp: datetime; worker_id: str | null
 ```
+
+`InfraErrorKind` [DECIDED, Phase 1] is a fixed vocabulary shared by sandbox backends (`ExecResult.infra_error`),
+runners, verifiers (`units.json`) and rollout results, so infra failures can be counted and compared across backends
+(`envloom.schemas._base.InfraErrorKind`):
+
+| Kind | Meaning |
+|---|---|
+| `image_build` | An image could not be built |
+| `image_pull` | A pre-built image could not be pulled |
+| `sandbox_start` | A sandbox/container could not be started (or files could not be copied in) |
+| `sandbox_lost` | A running sandbox disappeared (crashed, evicted, lifetime expired) |
+| `agent_timeout` | The runtime stopped the agent for infrastructure reasons (agent-caused timeouts are scored, not infra) |
+| `verifier_timeout` | The verifier exceeded its timeout while resource-starved |
+| `verifier_crash` | The verifier crashed outside agent code, or wrote invalid output |
+| `missing_output` | Expected output (reward files, junit, runner results) is missing |
+| `resource_exhausted` | Out of memory, disk or process limits |
+| `network` | Network failure between envloom/the runtime and the sandbox |
+| `provider_error` | The container or inference provider returned an error |
+| `other` | Anything else (the detail goes to logs/`infra_detail`) |
 
 ### 4.7 Event log record (JSONL)
 ```
@@ -194,6 +223,10 @@ types:
   exploration_adjusted {old_weights, new_weights, reason}
   snapshot {seq, path}
   note {text}
+  job_progress {job_id, name, status, done, total, message}            # docs/17 §2.3
+  gate_result {variant_id?, task_id?, family?, result: GateResult}      # docs/11 §1
+  llm_cost {provider, model, family?, role, tier, cache_key, from_cache,
+            input_tokens, output_tokens, cache_read_tokens, cost_usd, total_cost_usd, budget_usd}  # docs/10 §3
 ```
 Event logs MUST be sufficient to reproduce every teacher decision given the same config and seed
 ([09](09-reproducibility-and-caching.md)).
@@ -211,5 +244,7 @@ parameters), `graph.json` (variant graph), `reports/`, `datacard.md`, `LICENSES/
 
 `repos`, `units`, `variants`, `tasks`, `gate_results`, `sessions`, `observations` (denormalized rollout outcomes
 for fast model fitting: session, policy_version, task_id, unit_id, outcome), `exports`, `export_members`,
-`reviews`, `llm_calls` (index into cache). The catalog is an **index**; source-of-truth files on disk
+`reviews`, `llm_calls` (index into cache). Phase 1 ships `repos`, `units`, `tasks`, `rollouts` and
+`observations` (migration `0001`); the others arrive with the streams that need them, each as a new Alembic
+revision. The catalog is an **index**; source-of-truth files on disk
 (profiles, units.jsonl, events.jsonl) MUST be sufficient to rebuild it (`envloom catalog rebuild`).

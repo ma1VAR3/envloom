@@ -1,0 +1,6 @@
+{
+  "units": [
+    {"unit_id": "u-000000000001", "killing_tests": ["tests/test_ops.py::test_add_positive", "tests/test_ops.py::test_add_negative"]},
+    {"unit_id": "u-000000000002", "killing_tests": ["tests/test_ops.py::test_clamp_high_inclusive"]}
+  ]
+}

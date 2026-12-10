@@ -25,7 +25,13 @@ Actor-Curator (bandits for LLM RL), MoPPS, GRESO, online difficulty filtering, E
 
 `band` (default `[0.25, 0.75]`), `group_size` G (default 8), `objective` (`mixed_group` | `variance` |
 `custom`), `batch_diversity` weights, `novelty` weights, caps, holdout settings, `families` mix, `max_units`,
-`knob_ranges`, `prefetch` sizes, `explore_floor`, presets ([12](12-config-reference.md#presets)).
+`knob_ranges`, `prefetch` sizes, `explore_floor`, presets ([12](12-config-reference.md#presets)), and the user's
+**goal**, which sets default family weights. Each repo's `eligible_families` constrains them
+([D-32](00-vision-and-decisions.md#d-32), [17 §4](17-extensibility-and-embedding.md)).
+
+**Batch generation** ([17 §1](17-extensibility-and-embedding.md)) reuses this teacher against a fixed offline
+profile: it proposes, the runner rolls out, the model updates, and it stops when `n` tasks are confidently inside
+the band or the budget is spent.
 
 ## 3. Scoring a candidate
 
@@ -67,7 +73,10 @@ per-task reuse ≤ `max_task_reuse`; a family's share follows `families.mix` wit
 
 ## 5. Overfitting detector <a id="overfitting-detector"></a>
 
-- **Held-out repos** ([03 §4](03-repo-onboarding.md#4-holdout-marking)) are never proposed for training.
+- **Held-out repos** ([03 §4](03-repo-onboarding.md#4-holdout-marking)) are never proposed for training. With fewer
+  than `holdout.min_repos_for_repo_holdout` (default 5) active repos, hold out **modules** within repos (or, if a
+  repo has too few modules, a fixed unit subset) instead ([D-33](00-vision-and-decisions.md#d-33)). Novelty tiers
+  then count new modules and new units rather than new repos.
 - Every `holdout.every_steps` [DEFAULT 200 trainer steps] (or on `advance`), the teacher selects a small set of
   **eval-only** probes on held-out-repo variants predicted near the band (event `holdout_probe_requested`).
   **Default delivery [DEFAULT, from spike S2]:** none of the major trainers exposes a no-gradient rollout flag, so
