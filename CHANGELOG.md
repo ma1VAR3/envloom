@@ -106,6 +106,9 @@ All notable user-visible changes are documented here. The format follows
   `ENVLOOM_APP_DIR`, `ENVLOOM_TESTS_DIR` and `ENVLOOM_LOG_DIR` (Harbor paths by default).
 
 ### Changed
+- One verifier harness (`envloom.gates.harness`) for every family: it emulates Harbor's separate
+  verifier container (only declared `artifacts` are uploaded) and checks overlay hashes; the
+  testwrite/reconstruct copy of the runner was removed.
 - `testwrite` writes agent tests to `tests/generated/` (was `tests/envloom_generated/`).
 - All families use the onboarding repo asset version (`envloom.onboarding.repo_asset_version`).
 - `WorkspaceContext.repo_image` returns the repo base image built by onboarding.

@@ -7,8 +7,7 @@ the family-agnostic ``envloom.materialize`` overlay helpers and must stay identi
 """
 
 import shlex
-from collections.abc import Mapping, Sequence
-from pathlib import Path
+from collections.abc import Sequence
 
 from envloom.families._common.harbor import TaskFiles
 from envloom.families._common.repo import Tree
@@ -19,7 +18,6 @@ __all__ = [
     "OverlayFile",
     "OverlayManifest",
     "add_overlay",
-    "apply_overlay",
     "build_overlay",
     "overlay_dockerfile_lines",
 ]
@@ -67,24 +65,6 @@ def overlay_dockerfile_lines(manifest: OverlayManifest) -> list[str]:
         targets = " ".join(shlex.quote(f"{root}/{p}") for p in manifest.delete)
         lines.append(f"RUN rm -f -- {targets}")
     return lines
-
-
-def apply_overlay(
-    root: Path, overlay_dir: Path, manifest: OverlayManifest | Mapping[str, object]
-) -> None:
-    """Apply an overlay to a local copy of the repository at ``root`` (container emulation)."""
-    m = (
-        manifest
-        if isinstance(manifest, OverlayManifest)
-        else OverlayManifest.model_validate(manifest)
-    )
-    for f in m.files:
-        dst = root / f.path
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes((overlay_dir / f.path).read_bytes())
-        dst.chmod(f.mode)
-    for rel in m.delete:
-        (root / rel).unlink(missing_ok=True)
 
 
 def tree_paths(tree: Tree, prefixes: Sequence[str]) -> list[str]:

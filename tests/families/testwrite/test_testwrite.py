@@ -1,5 +1,6 @@
 """Exit criteria and behavior of the testwrite family on minilib (UnsafeLocalSandbox)."""
 
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -7,13 +8,13 @@ from pathlib import Path
 import pytest
 
 from envloom.errors import EnvloomError
-from envloom.families._common.localrun import run_task_verifier
 from envloom.families.base import Family
 from envloom.families.composition import FractionRule
 from envloom.families.testwrite import TestwriteFamily
 from envloom.families.testwrite.assets import default_generator
 from envloom.families.testwrite.family import ThresholdFractionRule
 from envloom.families.testwrite.materialize import scope_target
+from envloom.gates.harness import run_task_verifier
 from envloom.ids import make_task_id
 from envloom.schemas.unit import Unit
 from envloom.schemas.verifier import VerifierOutput
@@ -82,7 +83,7 @@ def _agent_writes(text: str) -> Callable[[Path], None]:
 
 
 def _grade(task: Path, ctx: FixtureContext, text: str) -> VerifierOutput:
-    out = run_task_verifier(task, ctx, with_solution=False, edit_app=_agent_writes(text)).output
+    out = run_task_verifier(task, ctx, oracle=False, modify_app=_agent_writes(text)).output
     assert out is not None
     return out
 
@@ -312,6 +313,12 @@ def test_leak_scan_catches_withheld_tests(
     assert gate.check(task, built).passed
     path = task / "environment/overlay/tests/test_mathutil.py"
     path.write_text(path.read_text() + "\n\ndef test_is_prime_true(n):\n    pass\n")
+    manifest_path = task / "environment/overlay.json"
+    manifest = json.loads(manifest_path.read_text())
+    for entry in manifest["files"]:
+        if entry["path"] == "tests/test_mathutil.py":
+            entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest))
     result = gate.check(task, built)
     assert not result.passed and "withheld test test_is_prime_true" in (result.details_ref or "")
 

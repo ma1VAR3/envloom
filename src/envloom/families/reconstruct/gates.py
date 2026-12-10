@@ -1,6 +1,6 @@
 """Family gates of ``reconstruct`` (``docs/19`` §4): oracle, nop, determinism, observability, leaks.
 
-Every verifier run goes through ``ctx.sandbox`` (:mod:`envloom.families._common.localrun`).
+Every verifier run goes through ``ctx.sandbox`` (:mod:`envloom.gates.harness`).
 """
 
 import tempfile
@@ -10,16 +10,15 @@ from pathlib import Path
 import libcst as cst
 
 from envloom.families._common import cst as cstx
-from envloom.families._common.localrun import (
+from envloom.families._common.gating import (
     comparable,
-    emulate_container,
     forbidden_paths,
     gate_result,
     load_task_spec,
-    run_task_verifier,
     scan_tree_for,
 )
 from envloom.families.base import GateContext
+from envloom.gates.harness import emulate_app, run_task_verifier
 from envloom.schemas.task import GateResult
 
 __all__ = [
@@ -39,7 +38,7 @@ class OracleGate:
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
         """Run the verifier on the oracle solution."""
         start = time.monotonic()
-        run = run_task_verifier(task_dir, ctx, with_solution=True)
+        run = run_task_verifier(task_dir, ctx, oracle=True)
         out = run.output
         if out is None:
             return gate_result(self.name, False, start, run.error)
@@ -60,7 +59,7 @@ class NopGate:
     def check(self, task_dir: Path, ctx: GateContext) -> GateResult:
         """Run the verifier on the untouched agent tree."""
         start = time.monotonic()
-        run = run_task_verifier(task_dir, ctx, with_solution=False)
+        run = run_task_verifier(task_dir, ctx, oracle=False)
         out = run.output
         if out is None:
             return gate_result(self.name, False, start, run.error)
@@ -86,7 +85,7 @@ class DeterminismGate:
         for solution in (False, True):
             seen = []
             for _ in range(self.repeats):
-                out = run_task_verifier(task_dir, ctx, with_solution=solution).output
+                out = run_task_verifier(task_dir, ctx, oracle=solution).output
                 if out is None:
                     return gate_result(self.name, False, start, "verifier produced no output")
                 seen.append(comparable(out))
@@ -111,8 +110,8 @@ class ObservabilityGate:
             run = run_task_verifier(
                 task_dir,
                 ctx,
-                with_solution=True,
-                edit_app=_Restub(pristine, others, task_dir),
+                oracle=True,
+                modify_app=_Restub(pristine, others, task_dir),
             )
             out = run.output
             if out is None:
@@ -177,7 +176,7 @@ class LeakScanGate:
             body = cstx.normalize_code(cstx.body_text(cstx.find_function(module, u["qualname"])))
             needles[f"body of {u['qualname']}"] = body
         with tempfile.TemporaryDirectory(dir=ctx.scratch_dir) as tmp:
-            view = emulate_container(task_dir, ctx, "environment", Path(tmp) / "app")
+            view = emulate_app(task_dir, ctx, "environment", Path(tmp) / "app")
             problems = forbidden_paths(view, "app")
             problems += forbidden_paths(task_dir / "environment", "environment")
             problems += [
