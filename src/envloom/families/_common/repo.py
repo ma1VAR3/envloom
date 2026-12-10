@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from envloom.families.base import BuildContext, GateContext, MaterializeContext
-from envloom.ids import make_repo_asset_version
+from envloom.onboarding.asset_version import repo_asset_version
 from envloom.schemas.assets import CoverageMap, FunctionIndex, FunctionRecord
-from envloom.schemas.repo import RepoProfile
 
 __all__ = [
     "RepoIndices",
@@ -50,15 +49,6 @@ EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo"})
 Tree = dict[str, tuple[bytes, bool]]
 
 _AnyContext = BuildContext | MaterializeContext | GateContext
-
-
-def repo_asset_version(profile: RepoProfile) -> str:
-    """The ``ra-…`` asset version of an onboarded repository (``docs/02`` §2).
-
-    Derived from the full profile and the onboarding tool version. The onboarding package is
-    expected to own this derivation; this helper must stay identical to it.
-    """
-    return make_repo_asset_version(profile.model_dump(mode="json"), profile.tool_version)
 
 
 @dataclass(frozen=True, slots=True)
