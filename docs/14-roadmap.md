@@ -53,7 +53,7 @@ Streams (parallel; each owns its package):
   with (c)).
 - (e) Reports v0 + cost dry-run v0.
 **Exit:** 10 repos onboarded (5 known + 5 new; feasibility reports) on both local and S3-compatible storage
-(tested against a local MinIO container) and both catalogs (SQLite, PostgreSQL container); asset pools for all
+(tested against a local SeaweedFS S3 container; MinIO images are no longer pullable) and both catalogs (SQLite, PostgreSQL container); asset pools for all
 three families; any variant spec materializes deterministically; all gates pass on sampled variants;
 byte-identical rebuild from seed + LLM cache.
 

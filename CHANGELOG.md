@@ -93,12 +93,32 @@ All notable user-visible changes are documented here. The format follows
   `curated:<name>` refs).
 - `RepoProfile.artifact_sha256` and image fields on `RepoProfile.env`.
 
-### Removed
-- `resources.docker_backend` (replaced by `backends.sandbox`).
+- Workspace operations: `Workspace.onboard` and `Workspace.build_assets` run as jobs,
+  `Workspace.eligibility`, `Workspace.sample_specs` (random valid variant specs until the teacher
+  lands) and `Workspace.materialize` (stores `tasks/<task_id>/`, records the task, publishes
+  `gate_result` and `materialized`/`materialize_failed` events). Pool summaries go to
+  `assets/<repo_id>/<family>/pool.json`.
+- CLI: `envloom onboard`, `envloom repos list|show|accept|reject|holdout|curated`,
+  `envloom assets build`, `envloom tasks sample|materialize|show`, `envloom families list|config`,
+  and `-w/--workspace` for `envloom report onboarding|assets|workspace`.
+- Installed families are found without a start-up call (entry points load on first lookup).
+- One verifier/oracle contract for all families: `solution/solve.sh` and `tests/verify.py` read
+  `ENVLOOM_APP_DIR`, `ENVLOOM_TESTS_DIR` and `ENVLOOM_LOG_DIR` (Harbor paths by default).
 
 ### Changed
+- `testwrite` writes agent tests to `tests/generated/` (was `tests/envloom_generated/`).
+- All families use the onboarding repo asset version (`envloom.onboarding.repo_asset_version`).
+- `WorkspaceContext.repo_image` returns the repo base image built by onboarding.
 - Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
   the direct Anthropic provider remains available.
+
+### Fixed
+- Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
+  hold a batch until its total timeout).
+- Copies of read-only working-set trees are writable.
+
+### Removed
+- `resources.docker_backend` (replaced by `backends.sandbox`).
 
 ## [0.0.1] - 2026-11-30
 
