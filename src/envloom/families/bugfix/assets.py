@@ -198,6 +198,10 @@ class _Builder:
         self.inputs = load_repo_inputs(repo, ctx, scratch=self.scratch)
         self.generator = LibcstMutantGenerator()
         self.clean_failures: set[str] = set()
+        self.test_timeout_s = float(
+            cfg.assets.build_per_test_timeout_s or cfg.verifier.per_test_timeout_s
+        )
+        self.hang_threshold_s = float("inf")
 
     # --- helpers ---
     def _runs(self, runs: Sequence[TestRun]) -> dict[str, RunOutcome]:
@@ -208,7 +212,7 @@ class _Builder:
             runs,
             pythonpath=self.inputs.pythonpath,
             scratch=self.scratch,
-            per_test_timeout_s=float(self.cfg.verifier.per_test_timeout_s),
+            per_test_timeout_s=self.test_timeout_s,
             total_timeout_s=float(self.cfg.assets.batch_timeout_s),
             cpus=self.cfg.verifier.cpus,
             memory_mb=self.cfg.verifier.memory_mb,
@@ -537,6 +541,16 @@ class _Builder:
         self.clean_failures = set(out.failing())
         if self.clean_failures:
             self.log.warning("%d tests fail on clean code; excluded", len(self.clean_failures))
+        a = self.cfg.assets
+        if a.build_per_test_timeout_s is None:
+            # The whole clean suite bounds every single clean test, so a covering subset that
+            # needs several times as long under a mutant is (almost surely) a hang.
+            derived = max(float(a.build_timeout_min_s), a.build_timeout_factor * out.duration_s)
+            self.test_timeout_s = min(float(self.cfg.verifier.per_test_timeout_s), derived)
+            self.log.info("build-time per-test timeout %.1f s", self.test_timeout_s)
+        # A failing covering run at least this long contains a timed-out test. The second term
+        # keeps slow but legitimate subsets of a large suite from being misread as hangs.
+        self.hang_threshold_s = max(self.test_timeout_s, a.build_timeout_factor * out.duration_s)
 
     def _validate_function(
         self,
@@ -558,7 +572,10 @@ class _Builder:
                     "infra failure testing %s; will retry next build", cand.candidate_id
                 )
                 continue
-            if out.status == "timeout":
+            if out.status == "timeout" or (
+                out.failing() and out.duration_s >= self.hang_threshold_s
+            ):
+                # A per-test timeout reports the test as failed; a hang is not a valid kill.
                 cand.reasons.append("timeout")
             elif out.import_failure:
                 cand.reasons.append("import_error")

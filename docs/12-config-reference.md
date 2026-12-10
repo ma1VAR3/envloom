@@ -73,7 +73,9 @@ families:                                   # full defaults: `envloom families c
     allow_ungrounded_hidden: false          # D-17
     naturalize: {enabled: true, keep_raw_on_fail: false}
     assets: {max_candidates_per_function: 6, max_units_per_function: 3, max_functions: null,
-             qualnames: null, decoys: true, batch_timeout_s: 600, min_api_doc_coverage: 0.2}
+             qualnames: null, decoys: true, batch_timeout_s: 600,
+             build_per_test_timeout_s: null, build_timeout_factor: 5.0, build_timeout_min_s: 10,
+             min_api_doc_coverage: 0.2}   # null: derived from the clean baseline run
     interaction: {check: true, on_masked: drop}   # masked-unit check at materialization (05 §2)
     constraints: {min_units: 1, max_units: 60, max_hidden_fraction: 1.0, require_visible: 0}
     knobs:

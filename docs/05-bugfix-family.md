@@ -31,6 +31,9 @@ changed iteration order/early `break`; changed string formatting/escaping. Each 
 2. **Killed by ≥ 1 non-flaky test** in the full suite (visible ∪ hidden). Record the killing test set `K_u`.
 3. **Not equivalent / not trivial**: killing tests fail for a behavioral reason, not import error or timeout
    (timeouts → reject; they make verification slow and noisy).
+   **[DEFAULT]** At build time the per-test timeout is derived from the clean baseline run
+   (`max(10 s, 5 × clean-suite time)`, capped at the verifier's 60 s), so looping mutants cost seconds, not a
+   minute per test. A failing covering run that reaches the timeout counts as a timeout, not a kill.
 4. **Observability class**: `visible` if `K_u ∩ visible ≠ ∅`, else `hidden`.
 5. **Grounding (hidden units)** ([D-17](00-vision-and-decisions.md#d-17)): find a doc passage that the mutated
    behavior contradicts, as a **verbatim quote ≤ 300 chars** from the docs index (Sphinx/Markdown docs or
