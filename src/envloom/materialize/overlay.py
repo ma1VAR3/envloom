@@ -17,6 +17,7 @@ Runtimes that cannot build images start the base image and call the standalone, 
 :func:`envloom.materialize.verifier_kit.apply_overlay` with the manifest and overlay directory.
 """
 
+import base64
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
@@ -25,6 +26,7 @@ from typing import Self
 
 from pydantic import Field, model_validator
 
+from envloom.errors import NotFoundError
 from envloom.families.base import BuildContext, GateContext, MaterializeContext
 from envloom.materialize.layout import ship_visible_tests
 from envloom.materialize.taskfiles import write_file
@@ -152,12 +154,22 @@ def _lines(path: Path) -> list[str]:
 def emulate_base_tree(ctx: AnyContext, repo_id: str, dst: Path) -> Path:
     """Build the contents of the repo base image's ``/app`` locally (for sandbox emulation).
 
-    Copies the clean fork without caches or VCS metadata and removes hidden tests.
+    Copies the clean fork without caches or VCS metadata, removes hidden tests and adds the files
+    the image build wrote under ``/app`` (``base_generated``, e.g. an install-time
+    ``_version.py``).
     """
     copy_repo(ctx.repo_dir(repo_id), dst)
     tests_all = _lines(ctx.repo_asset(repo_id, "tests_all"))
     hidden = _lines(ctx.repo_asset(repo_id, "tests_hidden"))
     ship_visible_tests(dst, tests_all, hidden)
+    try:
+        generated = json.loads(ctx.repo_asset(repo_id, "base_generated").read_text("utf-8"))
+    except NotFoundError:  # onboarded before base_generated existed
+        generated = {}
+    for rel, data in sorted(generated.items()):
+        target = dst / _check_rel(rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(base64.b64decode(data))
     return dst
 
 

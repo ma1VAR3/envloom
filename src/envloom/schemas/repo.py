@@ -185,5 +185,6 @@ class RepoProfile(VersionedRecord):
     timings: dict[str, float] = Field(default_factory=dict)
     tool_version: str
     artifact_sha256: dict[str, str] = Field(default_factory=dict)
-    """SHA-256 of each onboarding artifact (``ONBOARDING_ARTIFACTS`` names); part of the repo
-    asset version (``envloom.onboarding.repo_asset_version``)."""
+    """SHA-256 of each onboarding artifact (``ONBOARDING_ARTIFACTS`` names except
+    ``UNVERSIONED_ARTIFACTS``); part of the repo asset version
+    (``envloom.onboarding.repo_asset_version``)."""

@@ -13,6 +13,7 @@ from envloom.schemas.repo import DocSource
 
 __all__ = [
     "ONBOARDING_ARTIFACTS",
+    "UNVERSIONED_ARTIFACTS",
     "ArtifactName",
     "CoverageMap",
     "DocPassage",
@@ -27,6 +28,7 @@ ArtifactName = Literal[
     "tests_visible",  # newline-separated node IDs shipped to agents
     "tests_hidden",  # newline-separated node IDs only the verifier runs
     "docs_index",  # JSONL of doc passages (docs/03 §2)
+    "base_generated",  # JSON {path: base64}: files the repo base image build wrote under /app
 ]
 
 #: Storage key of each artifact, relative to ``repos/<repo_id>/``.
@@ -37,7 +39,12 @@ ONBOARDING_ARTIFACTS: Final[dict[str, str]] = {
     "tests_visible": "indices/tests_visible.txt",
     "tests_hidden": "indices/tests_hidden.txt",
     "docs_index": "indices/docs_index.jsonl",
+    "base_generated": "base/generated.json",
 }
+
+#: Artifacts outside ``RepoProfile.artifact_sha256`` and the repo asset version: they are a
+#: function of inputs already in it (``base_generated``: the repo image tag).
+UNVERSIONED_ARTIFACTS: Final[frozenset[str]] = frozenset({"base_generated"})
 
 
 class FunctionRecord(Record):

@@ -72,6 +72,9 @@ __all__ = ["ONBOARDING_VERSION", "REPO_IMAGE_DIR", "OnboardingError", "onboard_r
 #: Storage directory (under ``repos/<repo_id>/``) of the repo base image: ``Dockerfile`` and
 #: ``context/`` (the visible fork tree).
 REPO_IMAGE_DIR = "base"
+#: Install-generated files of the repo base image, under ``REPO_IMAGE_DIR`` (see
+#: ``_generated_files``); not part of the repo asset version (a function of the image tag).
+GENERATED_FILE = Path(ONBOARDING_ARTIFACTS["base_generated"]).name
 
 
 Visibility = Literal["public", "private"]
@@ -123,6 +126,35 @@ copies = sorted(
 )
 print(json.dumps({"files": files, "site_copies": copies}, sort_keys=True))
 """
+
+
+#: Probe run in the repo base image: SHA-256 of every regular file under ``/app`` (caches skipped),
+#: or, with paths as arguments, those files' bytes (base64). The image build (editable install)
+#: can write files such as ``_version.py`` that the stored fork lacks (``base/generated.json``).
+_APP_PROBE = """
+import base64, hashlib, json, os, sys
+root = "/app"
+if sys.argv[1:]:
+    out = {}
+    for rel in sys.argv[1:]:
+        with open(os.path.join(root, rel), "rb") as fh:
+            out[rel] = base64.b64encode(fh.read()).decode()
+else:
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            if name.endswith((".pyc", ".pyo")) or os.path.islink(path):
+                continue
+            with open(path, "rb") as fh:
+                out[os.path.relpath(path, root)] = hashlib.sha256(fh.read()).hexdigest()
+print(json.dumps(out, sort_keys=True))
+"""
+
+#: Limits on ``base/generated.json``: install-generated files are small (version files, metadata).
+_GENERATED_MAX_FILES = 200
+_GENERATED_MAX_BYTES = 1_000_000
 
 
 class _Steps:
@@ -773,6 +805,7 @@ class _Pipeline:
                 self.storage.delete(key)
             self.storage.upload_dir(context, f"{prefix}/context")
             steps.put("repo_context", context_sha, True)
+        self.storage.write_bytes(f"{prefix}/{GENERATED_FILE}", _json({}))
         if env.image is None or env.candidate is None:
             self.storage.delete(f"{prefix}/Dockerfile")
             return _RepoImage(None, "", "no env image", pruned)
@@ -789,10 +822,58 @@ class _Pipeline:
             return _RepoImage(None, dockerfile, str(exc)[-3000:], pruned)
         if self.sandbox.name == "unsafe_local":  # host interpreter: nothing to inspect
             return _RepoImage(image, dockerfile, "", pruned, None, "not checked (unsafe_local)")
+        generated = self._generated_files(image, context)
+        self.storage.write_bytes(f"{prefix}/{GENERATED_FILE}", _json(generated))
         ok, detail = self._check_source_location(image, layout.import_names)
         if not ok:
             self.log.warning("%s: repo base image exposes source outside /app: %s", repo_id, detail)
         return _RepoImage(image, dockerfile, "", pruned, ok, detail)
+
+    def _generated_files(self, image: ImageRef, context: Path) -> dict[str, str]:
+        """Files under the image's ``/app`` that differ from the build context (base64 bytes).
+
+        Emulating ``/app`` from the stored fork (``envloom.materialize.overlay``) must include
+        them, or tests such as "``__version__`` matches the installed metadata" fail outside the
+        real image. Best effort: a failed probe records nothing.
+        """
+
+        def probe(paths: list[str]) -> dict[str, str] | None:
+            with tempfile.TemporaryDirectory(prefix="envloom-probe-") as tmp:
+                res = self.sandbox.exec(
+                    ExecRequest(
+                        image=image,
+                        command=["python", "-c", _APP_PROBE, *paths],
+                        workdir=Path(tmp),
+                        timeout_s=300,
+                    )
+                )
+            try:
+                data = json.loads(res.stdout.strip().splitlines()[-1])
+            except (IndexError, json.JSONDecodeError):
+                self.log.warning("/app probe failed: %s", (res.stderr or res.stdout)[-500:])
+                return None
+            return {str(k): str(v) for k, v in data.items()}
+
+        in_image = probe([])
+        if in_image is None:
+            return {}
+        local = {
+            p.relative_to(context).as_posix(): sha256_hex(p.read_bytes())
+            for p in context.rglob("*")
+            if p.is_file() and not p.is_symlink()
+        }
+        changed = sorted(rel for rel, sha in in_image.items() if local.get(rel) != sha)
+        if len(changed) > _GENERATED_MAX_FILES:
+            self.log.warning("image build wrote %d files under /app; keeping none", len(changed))
+            return {}
+        data = probe(changed) if changed else {}
+        if data is None:
+            return {}
+        size = sum(len(v) * 3 // 4 for v in data.values())
+        if size > _GENERATED_MAX_BYTES:
+            self.log.warning("image build wrote %d bytes under /app; keeping none", size)
+            return {}
+        return dict(sorted(data.items()))
 
     def _check_source_location(self, image: ImageRef, names: list[str]) -> tuple[bool, str]:
         """The library must import from ``/app`` only, with no copy in site-packages."""

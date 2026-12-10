@@ -49,6 +49,15 @@ non-flaky tests covering the target functions. The teacher uses it to adapt the 
      `FROM <repo base image>` plus an overlay, and verifiers start from it too, so the library must exist **only**
      under `/app`: onboarding checks in the built image that every import name resolves under `/app/` and that
      no copy exists in site-packages (hard feasibility check `repo_image`).
+   - [DEFAULT] The fork holds regular files only, because storage cannot represent symlinks. A symlink to a
+     regular file inside the tree becomes a copy of that file. Links to directories, links that point outside
+     the tree and dangling links are dropped (listed with the removed provenance files). Without this, the
+     stored fork hashes differently from the built one and `ensure_env_image` rejects every rebuild.
+   - [DEFAULT] The repo base image build can write files under `/app` that the fork lacks, such as an
+     install-time `_version.py`. Onboarding records every file under `/app` that differs from the build
+     context in `repos/<id>/base/generated.json` (`{path: base64}`, at most 200 files and 1 MB). Gate
+     emulation adds them to the emulated `/app`. The artifact is `base_generated`, and it is outside the repo
+     asset version, which already covers the image tag.
 4. **Test inventory.** Collect test IDs (`pytest --collect-only -q`); run the full suite **N = 5** times
    [DEFAULT] with randomized order where supported; tests that ever fail on clean code are **flaky** and excluded
    from all gating and verification. Record per-test runtime.

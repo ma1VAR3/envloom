@@ -141,6 +141,12 @@ All notable user-visible changes are documented here. The format follows
 - The verifier kit and the reconstruct verifier run exactly the onboarded tests. Tests that are in the
   same files but were never onboarded (e.g. thousands of stress parametrizations) are deselected, so
   they no longer exceed the clean-run timeout.
+- Onboarding replaces symlinks in the fork with copies of their in-tree targets, or drops them.
+  Storage drops symlinks, so the stored fork hashed differently and every env image rebuild
+  was rejected.
+- Gate emulation adds the files the repo base image build writes under `/app` (e.g. an
+  install-time `_version.py`, recorded as `base/generated.json`). Version-check tests no longer
+  fail the oracle gates.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).
