@@ -74,9 +74,9 @@ def test_wrong():
 
 def _agent_writes(text: str) -> Callable[[Path], None]:
     def edit(app: Path) -> None:
-        path = app / "tests/envloom_generated/test_agent.py"
+        path = app / "tests/generated/test_agent.py"
         path.write_text(text)
-        (app / "tests/envloom_generated/conftest.py").write_text("raise SystemExit(3)\n")
+        (app / "tests/generated/conftest.py").write_text("raise SystemExit(3)\n")
 
     return edit
 
@@ -173,13 +173,13 @@ def test_task_layout_white_box(
     task = tmp_path / "t"
     family.materialize(make_spec(MATH, {"hint_level": 2}), task, built)
     toml = (task / "task.toml").read_text()
-    assert 'artifacts = ["/app/tests/envloom_generated"]' in toml
+    assert 'artifacts = ["/app/tests/generated"]' in toml
     app = agent_view(task, built)
-    assert (app / "tests/envloom_generated/README.md").exists()
+    assert (app / "tests/generated/README.md").exists()
     tests = (app / "tests/test_mathutil.py").read_text()
     assert "def test_is_prime_true" not in tests  # killing tests withheld
     assert "def test_clamp_low" in tests  # full_minus_scope keeps the rest
-    oracle = task / "solution/files/tests/envloom_generated/test_withheld_tests_test_mathutil.py"
+    oracle = task / "solution/files/tests/generated/test_withheld_tests_test_mathutil.py"
     assert "def test_is_prime_true" in oracle.read_text()
     assert "def test_clamp_low" not in oracle.read_text()
     instruction = (task / "instruction.md").read_text()

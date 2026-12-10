@@ -111,7 +111,7 @@ class TestwriteConfig(Record):
     knobs: TestwriteKnobChoices = Field(default_factory=TestwriteKnobChoices)
     pass_threshold: Probability = 0.8
     """Default of the ``pass_threshold`` knob (binary reward mode)."""
-    output_dir: str = "tests/envloom_generated"
+    output_dir: str = "tests/generated"
     operators: list[str] = Field(default_factory=lambda: list(DEFAULT_OPERATORS))
     max_mutants_per_function: int = Field(default=5, ge=1)
     min_units: int = Field(default=1, ge=1)

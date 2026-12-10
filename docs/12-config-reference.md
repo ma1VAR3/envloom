@@ -87,7 +87,7 @@ families:
     knobs: {scope: [function, class, module], visibility: [white_box, black_box],
             existing_tests: [none, partial, full_minus_scope], hint_level: [0, 1, 2]}
     pass_threshold: 0.8
-    output_dir: tests/envloom_generated
+    output_dir: tests/generated
   reconstruct:                              # docs/19
     enabled: true
     knobs: {keep_docstring: [true, false], keep_tests_visible: [all, partial, none],

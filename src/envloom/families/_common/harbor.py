@@ -151,13 +151,13 @@ def test_sh() -> str:
 
 
 def solve_sh() -> str:
-    """Oracle: copy ``solution/files`` over the working tree (``ENVLOOM_APP``, default ``/app``)."""
+    """Oracle: copy ``solution/files`` over ``$ENVLOOM_APP_DIR`` (default ``/app``)."""
     return "\n".join(
         [
             "#!/bin/bash",
             "set -euo pipefail",
             'SOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
-            'APP="${ENVLOOM_APP:-/app}"',
+            'APP="${ENVLOOM_APP_DIR:-/app}"',
             'cp -R "$SOL/files/." "$APP/"',
             "",
         ]

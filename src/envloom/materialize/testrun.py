@@ -8,6 +8,7 @@ per batch rather than once per mutant.
 
 import json
 import shutil
+import stat
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -59,8 +60,15 @@ class RunOutcome(Record):
 
 
 def copy_repo(src: Path, dst: Path) -> Path:
-    """Copy a repository tree without caches or VCS metadata."""
+    """Copy a repository tree without caches or VCS metadata; the copy is owner-writable.
+
+    Sources are often read-only working-set copies from Storage (``docs/17`` §2.1); copies are
+    meant to be edited, so the owner write bit is added to every copied file and directory.
+    """
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*REPO_IGNORE), symlinks=True)
+    for path in (dst, *dst.rglob("*")):
+        if not path.is_symlink():
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
     return dst
 
 

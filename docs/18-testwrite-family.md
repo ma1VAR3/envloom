@@ -38,7 +38,7 @@ toy-scale RL; repo-scale, calibrated, generated training tasks are the gap.
 ## 3. Materialized task
 
 - **Agent environment:** the repository at the clean state, with the target scope's killing tests removed (and more
-  removed per `existing_tests`). Instruction: write tests for `<scope>` into `tests/envloom_generated/` (path
+  removed per `existing_tests`). Instruction: write tests for `<scope>` into `tests/generated/` (path
   configurable); tests must pass on the current code; do not modify library code.
 - **Verifier** (separate, no network):
   1. Copy only the agent's test directory (artifact). Library code comes from the pristine fork, so agent edits to

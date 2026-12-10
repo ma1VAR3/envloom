@@ -4,7 +4,7 @@ Harbor builds the agent environment (repo base image + task overlay), lets the a
 ``oracle``/``nop`` agent) act on ``/app``, uploads the declared artifacts into a separate verifier
 container and runs ``tests/test.sh``. Gates reproduce the parts that matter for validation without
 Harbor: a container start is emulated by building the base image's ``/app`` from the clean fork
-(hidden tests removed) and applying the overlay; the oracle runs ``solution/solve.py`` and
+(hidden tests removed) and applying the overlay; the oracle runs ``solution/solve.sh`` and
 ``tests/verify.py`` grades the result against the pristine base copy, all inside one sandbox call
 using the image built from ``tests/Dockerfile`` (``docs/11`` §1). This relies on the task
 conventions in :mod:`envloom.materialize`.
@@ -33,7 +33,7 @@ _DRIVER = """
 import os, subprocess, sys
 mode = sys.argv[1]
 if mode == "oracle":
-    subprocess.run([sys.executable, "solution/solve.py"], check=True)
+    subprocess.run(["bash", "solution/solve.sh"], check=True)
 sys.exit(subprocess.run([sys.executable, "tests/verify.py"]).returncode)
 """
 
@@ -75,7 +75,7 @@ def run_task_verifier(
     Args:
         task_dir: Materialized task directory.
         ctx: Gate context (sandbox and scratch space).
-        oracle: Apply the reference solution (``solution/solve.py``) first.
+        oracle: Apply the reference solution (``solution/solve.sh``) first.
         modify_app: Optional callback that edits the ``/app`` copy before verification (e.g. a
             partial oracle or a deliberately wrong solution).
     """

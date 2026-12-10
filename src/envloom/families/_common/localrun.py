@@ -125,7 +125,7 @@ def run_task_verifier(
                     image=image,
                     command=["bash", "solution/solve.sh"],
                     workdir=sol_work,
-                    env={"ENVLOOM_APP": "app"},
+                    env={"ENVLOOM_APP_DIR": "app"},
                     collect=["app"],
                     out_dir=root / "solved",
                     timeout_s=600.0,

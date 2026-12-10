@@ -349,9 +349,11 @@ def write_outputs(logs: Path, result: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point (``--app``, ``--tests``, ``--logs``)."""
     parser = argparse.ArgumentParser(description="testwrite verifier")
-    parser.add_argument("--app", default="/app")
-    parser.add_argument("--tests", default="/tests")
-    parser.add_argument("--logs", default="/logs/verifier")
+    parser.add_argument("--app", default=os.environ.get("ENVLOOM_APP_DIR", "/app"))
+    parser.add_argument(
+        "--tests", default=os.environ.get("ENVLOOM_TESTS_DIR", str(Path(__file__).resolve().parent))
+    )
+    parser.add_argument("--logs", default=os.environ.get("ENVLOOM_LOG_DIR", "/logs/verifier"))
     args = parser.parse_args(argv)
     result = verify(Path(args.app).resolve(), Path(args.tests).resolve())
     write_outputs(Path(args.logs).resolve(), result)
