@@ -94,7 +94,11 @@ def rollout_terms(
         rid = np.repeat(np.arange(r1 - r0), lens[r0:r1])
         shift = scale_arr[r0:r1][rid, None] * nodes[None, :]
         zz = z[o0:o1, None] + shift
-        sp = np.logaddexp(0.0, zz)
+        # softplus and sigmoid from one exp: ~2x faster than logaddexp + exp on large arrays.
+        e = np.exp(-np.abs(zz))
+        sp = np.maximum(zz, 0.0) + np.log1p(e)
+        inv = 1.0 / (1.0 + e)
+        p = np.where(zz >= 0.0, inv, e * inv)
         yy = y[o0:o1, None]
         node_ll = np.add.reduceat(yy * zz - sp, local_starts, axis=0)
         m = node_ll + log_weights[None, :]
@@ -103,7 +107,6 @@ def rollout_terms(
         tot = e.sum(axis=1)
         log_lik[r0:r1] = mx[:, 0] + np.log(tot)
         pi = e / tot[:, None]
-        p = np.exp(zz - sp)
         resid = yy - p
         pio = pi[rid]
         g = (pio * resid).sum(axis=1)
