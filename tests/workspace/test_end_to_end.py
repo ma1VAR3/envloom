@@ -152,6 +152,20 @@ def test_sample_and_materialize(built: Any, family: str) -> None:
     assert ("gate_result", task.task_id) in kinds
 
 
+def test_difficulty_model_predicts_every_family(built: Any) -> None:
+    ws, repo_id, _, _ = built
+    model = ws.difficulty_model(publish_events=False)
+    model.advance("v0", 0)
+    for family in FAMILIES:
+        spec = ws.sample_specs(family, repo_id, n=1)[0]
+        pred = model.predict(spec)
+        assert 0.0 < pred.p_mean < 1.0, family
+        info = model._info  # the workspace lookup: features from Family.unit_features
+        assert info.unit_features(spec.unit_ids[0]) is not None
+    composition = {f: model._composition(f) for f in FAMILIES}
+    assert composition == {"bugfix": "all", "testwrite": "fraction", "reconstruct": "all"}
+
+
 def _task_bytes(ws: Workspace, prefix: str) -> dict[str, bytes]:
     root = prefix.rstrip("/") + "/"
     return {k.removeprefix(root): ws.storage.read_bytes(k) for k in ws.storage.list_keys(root)}

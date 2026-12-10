@@ -22,7 +22,7 @@ run :meth:`IrtModel.refit` in a worker thread on a copy restored from :meth:`sta
 import logging
 import math
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -347,6 +347,7 @@ class IrtModel:
         predict_samples: int = PREDICT_SAMPLES,
         refit_max_iter: int = 200,
         auto_refit: bool = True,
+        on_report: Callable[[FitReport], None] | None = None,
     ) -> None:
         """Create an empty model.
 
@@ -358,6 +359,9 @@ class IrtModel:
             predict_samples: Posterior draws per :meth:`predict` call.
             refit_max_iter: L-BFGS iteration cap of a refit.
             auto_refit: Refit every ``refit_every_unit_obs`` observations and on ``advance``.
+            on_report: Called with the :class:`FitReport` of every online update that learned
+                from at least one observation and of every refit (e.g. to publish
+                ``model_updated`` events, ``docs/06`` §3). Exceptions propagate to the caller.
         """
         self.config = config or DifficultyConfig()
         if self.config.skill_groups:
@@ -380,6 +384,7 @@ class IrtModel:
         self._z_cache: dict[tuple[str, str], FloatArray] = {}
         self._meta_cache: dict[str, FamilyMeta] = {}
         self.last_report: FitReport | None = None
+        self.on_report = on_report
         self._reset()
 
     # ------------------------------------------------------------------ registries
@@ -748,11 +753,13 @@ class IrtModel:
         n_obs = len(batch.unit)
         self._n_unit_obs += n_obs
         self._obs_since_refit += n_obs
-        self.last_report = FitReport(
-            kind="online",
-            n_observations=n_obs,
-            metrics={"rollouts": float(len(rows)), "skipped_infra_error": float(skipped)},
-            duration_s=time.perf_counter() - start_time,
+        self._publish(
+            FitReport(
+                kind="online",
+                n_observations=n_obs,
+                metrics={"rollouts": float(len(rows)), "skipped_infra_error": float(skipped)},
+                duration_s=time.perf_counter() - start_time,
+            )
         )
         if self.auto_refit and self._obs_since_refit >= self.config.refit_every_unit_obs:
             self.refit()
@@ -1058,8 +1065,13 @@ class IrtModel:
             result.iterations,
             report.duration_s,
         )
-        self.last_report = report
+        self._publish(report)
         return report
+
+    def _publish(self, report: FitReport) -> None:
+        self.last_report = report
+        if self.on_report is not None:
+            self.on_report(report)
 
     # ------------------------------------------------------------------ predict / sample
     def _z(self, kind: str, key: str) -> FloatArray:
