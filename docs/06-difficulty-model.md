@@ -106,6 +106,41 @@ killing-test counts, doc source, missing-behavior flag, optional probe score).
 
 [LATER] a learned (e.g. gradient-boosted or small neural) prior over richer features, including code embeddings.
 
+**Scope [DEFAULT] (E-03, E-04 in [17 §6](17-extensibility-and-embedding.md)).** `difficulty/global_prior.json` is a key
+in the workspace's own storage, so it lives under the workspace location (prefix) like every other key and is read
+and written only through the workspace's `Storage`. It never crosses workspaces: there is no process-wide or
+machine-wide prior, and nothing is shared between workspaces on the same store. A prior from elsewhere enters a
+workspace only through an explicit import (below).
+
+### 5.1 Prior export / import file [DEFAULT format; LATER feature] <a id="prior-export"></a>
+
+A later `ws.export_prior(path)` / `ws.import_prior(path)` moves what was learned about *a kind of policy* between
+workspaces, without moving anything about the code. Format (`prior-export.json`, canonical JSON, versioned):
+
+```json
+{
+  "schema_version": 1,
+  "kind": "envloom.difficulty_prior",
+  "base_model": "qwen/qwen3-14b",
+  "harness": "mini-swe-agent",
+  "tool_version": "envloom@0.2.0",
+  "families": {
+    "bugfix": {"family_version": "1", "feature_weights": {"operator=cmp_swap": -0.31, "fn_loc": 0.12}}
+  },
+  "repo_offset": {"mean": 0.0, "sd": 0.8},
+  "counts": {"observations": 12000, "policy_versions": 14}
+}
+```
+
+- **Keyed by `(base_model, harness)`.** Import refuses a file whose key differs from the importing workspace's
+  target unless forced; the key is recorded in a `prior_imported` event.
+- **No per-repo or per-unit data.** Only weights of named, family-level features, the *distribution* of repo
+  offsets (not the offsets), and aggregate counts. No repo, unit, task, variant or session IDs, names, paths,
+  feature values of individual units, or abilities per policy version. Feature names must come from the
+  family's declared feature vocabulary (`Family.unit_features`), so code text cannot leak through them.
+- Import sets the workspace's starting prior (as if `global_prior.json` had these weights); the workspace's own
+  data then refits it as usual. Export and import are never automatic.
+
 ## 6. Calibration metrics (reported, and used as guards)
 
 On held-out observations (time-split: train on events before t, test after t):

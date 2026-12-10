@@ -104,8 +104,20 @@ All notable user-visible changes are documented here. The format follows
 - Installed families are found without a start-up call (entry points load on first lookup).
 - One verifier/oracle contract for all families: `solution/solve.sh` and `tests/verify.py` read
   `ENVLOOM_APP_DIR`, `ENVLOOM_TESTS_DIR` and `ENVLOOM_LOG_DIR` (Harbor paths by default).
+- Per-workspace scoping (docs/17 §2.5): `backends.catalog.table_prefix` and `backends.catalog.db_schema`
+  let many workspaces share one database (scope-aware Alembic migrations, one version table per
+  scope); `WorkspaceCredentials` passes storage and catalog secrets per workspace to
+  `Workspace.init/open(..., credentials=...)` without storing them; `SqlCatalog(password=...,
+  db_schema=..., table_prefix=...)`.
+- Spec for the later difficulty-prior export file, keyed by base model and harness (docs/06 §5.1).
 
 ### Changed
+- Catalog URLs with a password are refused in configuration (it is stored in `envloom.yaml`); pass
+  the password through `WorkspaceCredentials(catalog_options={"password": ...})` or `PGPASSWORD`.
+- Credential-like storage options are refused by `envloom.plugins.build_storage` (configuration)
+  instead of the fsspec factory, so per-workspace credentials can reach the factory.
+- `FsspecStorage` builds its own filesystem instance (`skip_instance_cache`), so workspaces never
+  share fsspec clients or listing caches.
 - testwrite and reconstruct build units through the shared verifier-kit batch runner (the separate
   in-sandbox driver was removed): per-test timeouts derived from the clean run, parallel validation
   containers (`build_workers`), and an optional `max_functions` cap.

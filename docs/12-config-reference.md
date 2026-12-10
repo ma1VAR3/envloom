@@ -14,9 +14,11 @@ workspace:
 backends:                                  # all pluggable (docs/17 §2); entry-point names or import paths
   storage:
     kind: local                            # local | s3 | any fsspec protocol | <plugin>
-    options: {}                            # e.g. {endpoint_url: "https://…", region: auto}; creds from env
+    options: {}                            # e.g. {endpoint_url: "https://…", region: auto}; no credentials
   catalog:
-    url: sqlite:///{workspace}/catalog.sqlite   # or postgresql://user@host/db (password from env)
+    url: sqlite:///{workspace}/catalog.sqlite   # or postgresql://user@host/db (no password in the URL)
+    db_schema: null                        # database schema of this workspace's tables (not on SQLite)
+    table_prefix: ""                       # e.g. ws_a_: prefix of every table/index (docs/17 §2.2, E-03)
   sandbox:
     kind: harbor                           # harbor | <plugin>
     options: {env: docker}                 # Harbor environment provider
@@ -161,7 +163,12 @@ logging: {level: INFO, wandb: {enabled: false}, mlflow: {enabled: false}}
 ```
 
 Notes [DEFAULT]: `workspace.path` is not written into the stored `envloom.yaml`; the location given to
-`Workspace.init/open` wins. When `backends.storage.kind` is the default `local` and the location is a URL
+`Workspace.init/open` wins. Configuration never holds secrets, because it is stored: credential-like
+`backends.storage.options` (`key`, `secret`, `token`, …) and catalog URLs with a password are refused. Pass them
+per workspace with `Workspace.init/open(..., credentials=WorkspaceCredentials(storage_options={...},
+catalog_options={"password": ...}))`, or let the libraries find them (AWS credential chain, `PGPASSWORD`); see
+[17 §2.5](17-extensibility-and-embedding.md). Several workspaces can share one database by giving each its own
+`backends.catalog.table_prefix` (lower-case identifier, ≤ 24 characters) and/or `db_schema`. When `backends.storage.kind` is the default `local` and the location is a URL
 (`s3://…`), the kind is taken from the URL scheme. LLM roles are enabled per family under
 `families.<name>.llm.<role>: {enabled: bool, tier: 1|2|3 (optional)}`; family-independent roles are the
 `onboarding.llm_*` toggles. A call is refused unless its role is enabled and, if a `tier` is given, called at that
