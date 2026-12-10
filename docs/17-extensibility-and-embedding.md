@@ -162,7 +162,7 @@ Many workspaces may share one object store and one database, in one process or m
   ```python
   creds = WorkspaceCredentials(
       storage_options={"key": ..., "secret": ...},  # merged over backends.storage.options
-      catalog_options={"password": ...},            # SqlCatalog(password=...); any kwargs for plugins
+      catalog_options={"password": ...},  # SqlCatalog(password=...); any kwargs for plugins
   )
   ws = Workspace.open("s3://bucket/tenants/a/ws-1", overrides=..., credentials=creds)
   ```
