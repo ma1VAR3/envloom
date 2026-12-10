@@ -108,6 +108,9 @@ def run_pytest(work: Path, targets: list[str], spec: dict[str, Any]) -> dict[str
         "-q",
         "-p",
         "no:cacheprovider",
+        # One uncollectable module (e.g. data from a git submodule that is not in the fork) must
+        # not abort the run and turn every test into a regression.
+        "--continue-on-collection-errors",
         "-o",
         "junit_family=xunit1",
         "--junitxml",
@@ -257,7 +260,9 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
                 dst = work / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(tests / "suite" / rel, dst)
-            run = run_pytest(work, list(spec["test_paths"]), spec)
+            # Only the suite files onboarding collected; other modules under the test roots
+            # may not even import in this environment.
+            run = run_pytest(work, list(spec["suite_files"]), spec)
             units, regressions = grade(spec, run["passed"], work, tests / "originals")
         solved = sum(1 for u in units if u["outcome"] == "solved")
         binary = 1.0 if solved == len(units) and not regressions else 0.0

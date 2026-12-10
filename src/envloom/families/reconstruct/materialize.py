@@ -33,7 +33,6 @@ from envloom.families._common.repo import (
     package_layout,
     read_tree,
     repo_asset_version,
-    suite_root_dirs,
 )
 from envloom.families._common.units import killing_tests, withhold_tests
 from envloom.families.base import MaterializeContext
@@ -198,7 +197,6 @@ def materialize_reconstruct(
         "artifacts": packages,
         "suite_files": suite_files,
         "pythonpath": " ".join(roots),
-        "test_paths": suite_root_dirs(idx.tests_all),
         "tests_all": list(idx.tests_all),
         "per_test_timeout_s": cfg.verifier.per_test_timeout_s,
         "total_timeout_s": cfg.verifier.total_timeout_s,

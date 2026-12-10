@@ -275,3 +275,14 @@ def test_every_pytest_runner_sets_import_roots_without_ini(tmp_path: Path) -> No
     assert kit.run_pytest(repo, [node], pythonpath=["src"])["outcomes"] == {node: "passed"}
     assert node in rverify.run_pytest(repo, [node], spec)["passed"]
     assert tverify.run_pytest(repo, [node], spec, 60.0, [])["exit_code"] == 0
+
+
+def test_reconstruct_verifier_survives_uncollectable_modules(tmp_path: Path) -> None:
+    # A module that fails at collection (missing submodule data) must not abort the whole run.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_ok.py").write_text("def test_ok():\n    pass\n")
+    (repo / "tests" / "test_data.py").write_text("open('missing/data.txt')\n")
+    spec = {"pythonpath": ".", "per_test_timeout_s": 10, "total_timeout_s": 60}
+    run = rverify.run_pytest(repo, ["tests"], spec)
+    assert run["passed"] == {"tests/test_ok.py::test_ok"}
