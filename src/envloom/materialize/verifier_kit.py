@@ -30,7 +30,6 @@ import importlib.util
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -141,14 +140,16 @@ def _has_pytest_timeout() -> bool:
     return importlib.util.find_spec("pytest_timeout") is not None
 
 
-# Starts pytest with a built-in per-test timeout plugin when pytest-timeout is not installed. A
-# looping test (e.g. a mutant that never terminates) then fails after the limit instead of
-# holding the whole batch until its total timeout. Uses SIGALRM, so it only applies on POSIX.
-_TIMEOUT_BOOT = """
-import signal, sys
+# Starts pytest with the import roots on sys.path (argv[2], JSON) and, when argv[1] > 0, a built-in
+# per-test timeout plugin for images without pytest-timeout: a looping test (e.g. a mutant that
+# never terminates) then fails after the limit instead of holding the whole batch until its total
+# timeout. The timeout uses SIGALRM, so it only applies on POSIX.
+_PYTEST_BOOT = """
+import json, os, signal, sys
 import pytest
 
 LIMIT = float(sys.argv[1])
+sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[2])]
 
 
 def _alarm(signum, frame):
@@ -179,7 +180,7 @@ class _Timeout:
         yield from _timed()
 
 
-sys.exit(pytest.main(sys.argv[2:], plugins=[_Timeout()]))
+sys.exit(pytest.main(sys.argv[3:], plugins=[_Timeout()] if LIMIT > 0 else []))
 """
 
 
@@ -199,7 +200,7 @@ def run_pytest(
     "found no collectors") instead of reporting collection errors, which would look like an
     infrastructure failure.
 
-    Runs ``python -I -m pytest`` with no cache, cleared ``addopts``, ``-o pythonpath`` (``-I``
+    Runs pytest under ``python -I`` with no cache, cleared ``addopts``, the import roots (``-I``
     drops the working directory from ``sys.path``), ``--continue-on-collection-errors`` and junit
     output; ``--noconftest`` when the tree has no ``conftest.py`` (agent conftests are stripped
     before, so any remaining one is pristine). The per-test timeout uses ``pytest-timeout`` when it
@@ -213,15 +214,14 @@ def run_pytest(
     root = root.resolve()
     tmp = Path(tempfile.mkdtemp(prefix="envloom-junit-"))
     xml = tmp / "junit.xml"
-    paths = " ".join(shlex.quote(str((root / p).resolve())) for p in pythonpath)
+    paths = json.dumps([str((root / p).resolve()) for p in pythonpath])
     builtin_timeout = (
         bool(per_test_timeout_s) and not _has_pytest_timeout() and hasattr(signal, "SIGALRM")
     )
-    launcher = (
-        ["-c", _TIMEOUT_BOOT, str(max(1.0, float(per_test_timeout_s or 0)))]
-        if builtin_timeout
-        else ["-m", "pytest"]
-    )
+    limit = str(max(1.0, float(per_test_timeout_s or 0))) if builtin_timeout else "0"
+    # The bootstrap puts ``pythonpath`` on sys.path itself: ``-o pythonpath=`` crashes pytest < 8
+    # when the repository has no pytest ini section (AssertionError on ``inipath``).
+    launcher = ["-c", _PYTEST_BOOT, limit, paths]
     args = [
         sys.executable,
         "-I",
@@ -239,8 +239,6 @@ def run_pytest(
         "addopts=",
         "-o",
         "junit_family=xunit2",
-        "-o",
-        f"pythonpath={paths}",
         "--junitxml",
         str(xml),
     ]

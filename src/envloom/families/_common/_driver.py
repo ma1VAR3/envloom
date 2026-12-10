@@ -17,6 +17,16 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+# Puts the import roots (argv[1], JSON, relative to the working directory) on sys.path, then runs
+# pytest. ``-o pythonpath=`` would be simpler but crashes pytest < 8 when the repository has no
+# pytest ini section.
+_PYTEST_BOOT = (
+    "import json, os, sys\n"
+    "import pytest\n"
+    "sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[1])]\n"
+    "sys.exit(pytest.main(sys.argv[2:]))\n"
+)
+
 
 def pytest_env() -> dict[str, str]:
     """Environment for pytest subprocesses.
@@ -67,13 +77,12 @@ def run_pytest(
         sys.executable,
         "-B",
         "-s",
-        "-m",
-        "pytest",
+        "-c",
+        _PYTEST_BOOT,
+        json.dumps(str(pythonpath).split()),
         "-q",
         "-p",
         "no:cacheprovider",
-        "-o",
-        f"pythonpath={pythonpath}",
         "-o",
         "junit_family=xunit1",
         "--junitxml",

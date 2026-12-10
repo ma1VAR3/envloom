@@ -119,6 +119,8 @@ All notable user-visible changes are documented here. The format follows
 - Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
   hold a batch until its total timeout).
 - Copies of read-only working-set trees are writable.
+- Test runners no longer pass `-o pythonpath=…`, which crashes pytest < 8 on repositories without a
+  pytest ini section (every test of such a repo, e.g. tomlkit, failed on clean code).
 - Bugfix asset builds derive the per-test timeout from the clean baseline run (min 10 s) and reject
   mutants whose tests hang instead of counting the hang as a kill (minilib default build: 490 s → 90 s).
 

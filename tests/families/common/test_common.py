@@ -266,3 +266,28 @@ def test_entry_points_register_both_families() -> None:
         assert get_family("testwrite").name == "testwrite"
     finally:
         clear_registry()
+
+
+def test_every_pytest_runner_sets_import_roots_without_ini(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pytest < 8 crashes on ``-o pythonpath=`` when the repository has no pytest ini section;
+    # every runner therefore puts the import roots on sys.path itself (src layout, no ini here).
+    from envloom.families._common import _driver
+    from envloom.materialize import verifier_kit as kit
+
+    repo = tmp_path / "repo"
+    (repo / "src" / "pkgx").mkdir(parents=True)
+    (repo / "src" / "pkgx" / "__init__.py").write_text("VALUE = 3\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_v.py").write_text(
+        "from pkgx import VALUE\n\ndef test_v():\n    assert VALUE == 3\n"
+    )
+    node = "tests/test_v.py::test_v"
+    spec = {"pythonpath": "src", "per_test_timeout_s": 10, "total_timeout_s": 60}
+
+    assert kit.run_pytest(repo, [node], pythonpath=["src"])["outcomes"] == {node: "passed"}
+    monkeypatch.chdir(repo)
+    assert _driver.run_pytest([node], "src", 60.0)["passed"] == [node]
+    assert node in rverify.run_pytest(repo, [node], spec)["passed"]
+    assert tverify.run_pytest(repo, [node], spec, 60.0, [])["exit_code"] == 0
