@@ -8,6 +8,7 @@ one hidden case) is removed entirely, so hidden cases never leak [DEFAULT, ``doc
 
 # libcst visitor methods are named after node types.
 
+import ast
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from envloom.onboarding.visible import strip_hidden_tests
 
 __all__ = [
     "LayoutError",
+    "defined_tests",
     "find_package_dir",
     "nodeid_file",
     "nodeid_key",
@@ -39,6 +41,50 @@ def nodeid_key(nodeid: str) -> tuple[str, ...]:
     if rest:
         rest[-1] = rest[-1].split("[", 1)[0]
     return tuple(rest)
+
+
+def defined_tests(source: str) -> set[tuple[str, ...]]:
+    """``(class..., function)`` keys a test module defines, including inherited methods.
+
+    Leak scans compare these with hidden node IDs class-qualified: matching a bare function name
+    flags same-named methods of other classes (attrs, more-itertools). Methods inherited from a
+    base class defined in the same module count for the subclass, because stripping the hidden
+    node cannot remove them. Unparseable sources yield an empty set.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    out: set[tuple[str, ...]] = set()
+    methods: dict[str, set[str]] = {}
+    bases: dict[str, list[str]] = {}
+
+    def walk(body: list[ast.stmt], prefix: tuple[str, ...]) -> None:
+        for node in body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                out.add((*prefix, node.name))
+            elif isinstance(node, ast.ClassDef):
+                if not prefix:
+                    methods[node.name] = {
+                        n.name
+                        for n in node.body
+                        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+                    }
+                    bases[node.name] = [b.id for b in node.bases if isinstance(b, ast.Name)]
+                walk(node.body, (*prefix, node.name))
+
+    walk(tree.body, ())
+
+    def inherited(name: str, seen: frozenset[str]) -> set[str]:
+        found: set[str] = set()
+        for base in bases.get(name, []):
+            if base in methods and base not in seen:
+                found |= methods[base] | inherited(base, seen | {base})
+        return found
+
+    for cls in methods:
+        out |= {(cls, m) for m in inherited(cls, frozenset({cls}))}
+    return out
 
 
 def find_package_dir(repo_dir: Path, namespace: str, files: Iterable[str]) -> str:

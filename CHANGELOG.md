@@ -122,6 +122,8 @@ All notable user-visible changes are documented here. The format follows
 - Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
   hold a batch until its total timeout).
 - Copies of read-only working-set trees are writable.
+- Leak scans (bugfix, testwrite) compare hidden tests class-qualified, including methods inherited
+  within the module; same-named methods of other classes no longer fail valid tasks.
 - testwrite/reconstruct verifiers derive junit node IDs from `classname`, so unittest tests whose
   methods live in a package base class are graded (every Python-Markdown test counted as a regression).
 - Build-time test runs stop at the first per-test timeout and report `timeout` (a looping candidate

@@ -1,6 +1,5 @@
 """Family gates of ``testwrite`` (``docs/18`` §5). Verifier runs go through ``ctx.sandbox``."""
 
-import re
 import tempfile
 import time
 from pathlib import Path
@@ -15,6 +14,7 @@ from envloom.families._common.gating import (
 from envloom.families._common.repo import node_file, node_function
 from envloom.families.base import GateContext
 from envloom.gates.harness import emulate_app, run_task_verifier
+from envloom.materialize.layout import defined_tests
 from envloom.schemas.task import GateResult
 
 __all__ = [
@@ -148,12 +148,16 @@ class LeakScanGate:
             problems = forbidden_paths(app, "app")
             problems += forbidden_paths(task_dir / "environment", "environment")
             problems += [f"app/{p}" for p in scan_tree_for(app, needles)]
+            defined: dict[str, set[tuple[str, ...]]] = {}
             for nid in spec["withheld_tests"]:
-                file, func = node_file(nid), node_function(nid)[-1]
+                file, qual = node_file(nid), node_function(nid)
                 path = app / file
-                pattern = re.compile(rf"^\s*def {re.escape(func)}\(", re.M)
-                if path.is_file() and pattern.search(path.read_text("utf-8", errors="replace")):
-                    problems.append(f"{file}: withheld test {func}")
+                if file not in defined:
+                    text = path.read_text("utf-8", errors="replace") if path.is_file() else ""
+                    defined[file] = defined_tests(text)
+                # Class-qualified: other classes may define a method with the same name.
+                if qual in defined[file]:
+                    problems.append(f"{file}: withheld test {'::'.join(qual)}")
             if blackbox:
                 problems += [
                     f"black-box source {f}" for f in spec["rewrite_files"] if (app / f).exists()
