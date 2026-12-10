@@ -119,18 +119,39 @@ def scrub(path: Path) -> list[str]:
     return removed
 
 
-def junit_outcomes(xml_path: Path) -> tuple[set[str], set[str]]:
+def _node_id(case: ET.Element, root: Path | None) -> str | None:
+    """Node ID of a junit ``testcase``.
+
+    The module comes from ``classname`` (the longest dotted prefix that is a file under
+    ``root``): for unittest-style tests, ``file`` names the module that *defines* the method
+    (e.g. a shared base class in the package), not the test module (found on Python-Markdown).
+    """
+    classname = case.get("classname", "")
+    name = case.get("name", "")
+    parts = [p for p in classname.split(".") if p]
+    if root is not None:
+        for i in range(len(parts), 0, -1):
+            module = "/".join(parts[:i]) + ".py"
+            if (root / module).is_file():
+                return "::".join([module, *parts[i:], name])
+    file = case.get("file")
+    if not file:
+        return None
+    module_dotted = file[:-3].replace("/", ".") if file.endswith(".py") else file
+    rest = (
+        classname[len(module_dotted) :].lstrip(".") if classname.startswith(module_dotted) else ""
+    )
+    return "::".join([file, *[p for p in rest.split(".") if p], name])
+
+
+def junit_outcomes(xml_path: Path, root: Path | None = None) -> tuple[set[str], set[str]]:
     """Passed (including skipped) and failed node IDs of a ``junit_family=xunit1`` report."""
     passed: set[str] = set()
     failed: set[str] = set()
     for case in ET.parse(xml_path).getroot().iter("testcase"):
-        file = case.get("file")
-        if not file:
+        node = _node_id(case, root)
+        if node is None:
             continue
-        module = file[:-3].replace("/", ".") if file.endswith(".py") else file
-        classname = case.get("classname", "")
-        rest = classname[len(module) :].lstrip(".") if classname.startswith(module) else ""
-        node = "::".join([file, *[p for p in rest.split(".") if p], case.get("name", "")])
         bad = case.find("failure") is not None or case.find("error") is not None
         (failed if bad else passed).add(node)
     return passed, failed
@@ -179,7 +200,7 @@ def run_pytest(work: Path, targets: list[str], spec: dict[str, Any]) -> dict[str
     passed: set[str] = set()
     if xml.exists() and xml.stat().st_size:
         try:
-            passed, _ = junit_outcomes(xml)
+            passed, _ = junit_outcomes(xml, work)
         except ET.ParseError:
             passed = set()
     out["passed"] = passed

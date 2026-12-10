@@ -311,3 +311,18 @@ def test_family_verifiers_time_out_looping_tests(
         passed = module.run_pytest(repo, ["tests"], spec, 60.0, [])["passed"]
     assert set(passed) == {"tests/test_loop.py::test_ok"}
     assert time.monotonic() - start < 30
+
+
+@pytest.mark.parametrize("module", [rverify, tverify])
+def test_junit_node_ids_come_from_classname(tmp_path: Path, module: Any) -> None:
+    # unittest methods inherited from a package base class report that class's file in xunit1
+    # ``file``; the node ID must still name the test module (Python-Markdown's legacy tests).
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_legacy.py").write_text("")
+    xml = tmp_path / "j.xml"
+    xml.write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_legacy.TestBasic" '
+        'name="test_x" file="pkg/test_tools.py"/></testsuite></testsuites>'
+    )
+    passed, failed = module.junit_outcomes(xml, tmp_path)
+    assert passed == {"tests/test_legacy.py::TestBasic::test_x"} and not failed
