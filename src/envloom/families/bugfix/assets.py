@@ -579,7 +579,10 @@ class _Builder:
             out = outcomes[cand.candidate_id]
             if out.status == "infra" or out.status == "no_junit":
                 self.log.warning(
-                    "infra failure testing %s; will retry next build", cand.candidate_id
+                    "infra failure testing %s (%s); will retry next build: %s",
+                    cand.candidate_id,
+                    out.status,
+                    out.tail[-500:],
                 )
                 continue
             if out.status == "timeout" or (

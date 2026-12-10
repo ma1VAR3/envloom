@@ -173,7 +173,10 @@ def run_test_batch(
         out_file = out_dir / "_kit" / "out.json"
         if result.exit_code != 0 or not out_file.is_file():
             tail = (result.stdout + result.stderr)[-2000:]
-            return {i: RunOutcome(status="infra", tail=tail) for i in ids}
+            detail = (
+                f"exit={result.exit_code} infra={result.infra_error} {result.infra_detail}"
+            )
+            return {i: RunOutcome(status="infra", tail=f"{detail}\n{tail}") for i in ids}
         data = json.loads(out_file.read_text(encoding="utf-8"))["runs"]
         return {i: RunOutcome.model_validate(data[i]) for i in ids}
     finally:
