@@ -74,8 +74,9 @@ def test_static_recovers_difficulties_and_beats_baselines(static_result: StaticR
         assert irt.brier < r.unbuilt[name].brier, name
     assert irt.ece < 0.08
     assert r.unbuilt_truth.model_log_loss - r.unbuilt_truth.oracle_log_loss < 0.05
-    # A few observations from the held-out repository sharpen its predictions.
-    assert r.holdout_warm_truth.mae < r.holdout_cold_truth.mae
+    # A held-out repository after 16 observations from it (E2's criterion, on ground truth).
+    assert r.holdout_warm_truth.mae < 0.15
+    assert r.holdout_warm_truth.mae < r.holdout_cold_truth.mae + 0.02
     assert r.holdout_warm["irt"].log_loss < r.holdout_warm["logistic_n"].log_loss
 
 

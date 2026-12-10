@@ -238,6 +238,8 @@ class StaticScenario(Record):
     holdout_test_specs: int = Field(default=150, ge=1)
     holdout_observations: int = Field(default=16, ge=0)
     """Rollouts from the held-out repository learned before it is scored again (E2: <= 16)."""
+    holdout_group_size: int = Field(default=4, ge=1)
+    """Rollouts per task among those observations (1: 16 different tasks)."""
     group_size: int = Field(default=4, ge=1)
     test_group_size: int = Field(default=8, ge=1)
     max_units: int = Field(default=MAX_UNITS, ge=1, le=MAX_UNITS)
@@ -359,7 +361,7 @@ def run_static(scenario: StaticScenario | None = None) -> StaticResult:
     ho_specs = random_specs(world, [holdout], sc.holdout_test_specs, rng, max_units=sc.max_units)
     ho_results = student.run(ho_specs, sc.test_group_size, policy_version=last)
     ho_events = _observe_events(ho_results, ho_specs, 10**6, sc.test_group_size)
-    n_warm_specs = max(1, math.ceil(sc.holdout_observations / sc.group_size))
+    n_warm_specs = max(1, math.ceil(sc.holdout_observations / sc.holdout_group_size))
     warm_specs = random_specs(
         world,
         [holdout],
@@ -368,7 +370,7 @@ def run_static(scenario: StaticScenario | None = None) -> StaticResult:
         max_units=sc.max_units,
         exclude=frozenset(s.variant_id for s in ho_specs),
     )
-    warm_results = student.run(warm_specs, sc.group_size, policy_version=last)
+    warm_results = student.run(warm_specs, sc.holdout_group_size, policy_version=last)
     warm_results = warm_results[: sc.holdout_observations]
 
     model = IrtModel(sc.difficulty, info, seed=sc.model_seed)
@@ -381,7 +383,7 @@ def run_static(scenario: StaticScenario | None = None) -> StaticResult:
     cold_truth = _gap(model, student, ho_results, ho_map)
     warm_events: list[ReplayEvent] = []
     if warm_results:
-        warm_events = _observe_events(warm_results, warm_specs, 10**6, sc.group_size)
+        warm_events = _observe_events(warm_results, warm_specs, 10**6, sc.holdout_group_size)
     warm = run_replay([*warm_events, *ho_events], preds, len(warm_events), unit_info=info)
     warm_truth = _gap(model, student, ho_results, ho_map)
     irt = unbuilt.predictors["irt"]
