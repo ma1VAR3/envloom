@@ -73,6 +73,8 @@ def test_builders(tmp_path: Path) -> None:
     assert isinstance(mem, FsspecStorage)
     cat = plugins.build_catalog("sqlite://")
     assert isinstance(cat, SqlCatalog)
+    scoped = plugins.build_catalog("sqlite://", options={"table_prefix": "ws_a_"})
+    assert isinstance(scoped, SqlCatalog) and scoped.tables.repos.name == "ws_a_repos"
     assert plugins.catalog_kind("postgresql+psycopg://h/db") == "postgresql"
     with AsyncEventBus() as bus:
         ex = plugins.build_executor(BackendRef(kind="inprocess", options={"max_workers": 2}), bus)
@@ -81,3 +83,21 @@ def test_builders(tmp_path: Path) -> None:
     assert isinstance(plugins.build_sandbox(BackendRef(kind="unsafe_local")), UnsafeLocalSandbox)
     sink = plugins.build_sink(BackendRef(kind="jsonl", options={"path": str(tmp_path / "e.jsonl")}))
     sink.close()
+
+
+def test_storage_secrets_only_per_workspace(tmp_path: Path) -> None:
+    """Credentials are refused in configuration but reach the factory through ``secrets``."""
+    cache = WorkingSetCache(tmp_path / "c", 10**6)
+    with pytest.raises(ConfigError, match="credentials"):
+        plugins.build_storage(
+            BackendRef(kind="memory", options={"secret": "x"}), "memory://plug-s", cache
+        )
+    built = plugins.build_storage(
+        BackendRef(kind="memory", options={"endpoint_url": "http://cfg"}),
+        "memory://plug-s",
+        cache,
+        secrets={"key": "k-a", "secret": "s-a"},
+    )
+    assert isinstance(built, FsspecStorage)
+    opts = built._fs.storage_options
+    assert (opts["key"], opts["secret"], opts["endpoint_url"]) == ("k-a", "s-a", "http://cfg")

@@ -11,7 +11,10 @@ A backend ``kind`` from configuration (``backends.*``) resolves to a factory in 
 Factory calling convention (documented in ``docs/17`` §2):
 
 - storage: ``factory(url=<workspace location>, local_cache=<WorkingSetCache>, **options)``;
-- catalog: ``factory(url=<catalog URL with {workspace} expanded>)``; the kind is the URL scheme;
+  configured options never carry credentials; per-workspace secrets are merged in by the caller;
+- catalog: ``factory(url=<catalog URL with {workspace} expanded>, **options)``; the kind is the
+  URL scheme; options are the scope (``db_schema``, ``table_prefix``, only when set) plus
+  per-workspace secrets;
 - executor: ``factory(events=<EventBus>, **options)``;
 - sandbox and sinks: ``factory(**options)``.
 
@@ -31,6 +34,7 @@ from envloom.jobs.base import JobExecutor
 from envloom.sandbox.base import SandboxBackend
 from envloom.storage.base import Storage
 from envloom.storage.cache import WorkingSetCache
+from envloom.storage.factory import check_no_secrets
 
 __all__ = [
     "BUILTIN_BACKENDS",
@@ -169,18 +173,39 @@ def catalog_kind(url: str) -> str:
     return scheme.split("+", 1)[0].lower()
 
 
-def build_storage(ref: BackendRef, url: str, local_cache: WorkingSetCache | None) -> Storage:
-    """Build the workspace storage from ``backends.storage``."""
+def build_storage(
+    ref: BackendRef,
+    url: str,
+    local_cache: WorkingSetCache | None,
+    *,
+    secrets: Mapping[str, Any] | None = None,
+) -> Storage:
+    """Build the workspace storage from ``backends.storage``.
+
+    Args:
+        ref: The configured backend; its options must not contain credentials.
+        url: Workspace location (local path or URL; for object stores, the key prefix).
+        local_cache: Working-set cache handed to the factory.
+        secrets: Per-workspace credential options merged over ``ref.options`` (never persisted).
+
+    Raises:
+        ConfigError: If the configured options contain credentials or the backend is unknown.
+    """
+    check_no_secrets(ref.options, "backends.storage.options")
+    options: dict[str, Any] = {**ref.options, **(secrets or {})}
     factory = resolve_factory("storage", ref.kind)
-    obj = _call(factory, "storage", ref.kind, url=url, local_cache=local_cache, **ref.options)
+    obj = _call(factory, "storage", ref.kind, url=url, local_cache=local_cache, **options)
     _check(obj, Storage, "storage", ref.kind)
     return cast(Storage, obj)
 
 
-def build_catalog(url: str) -> Catalog:
-    """Build the catalog from an (already expanded) ``backends.catalog.url``."""
+def build_catalog(url: str, *, options: Mapping[str, Any] | None = None) -> Catalog:
+    """Build the catalog from an (already expanded) ``backends.catalog.url``.
+
+    ``options`` (scope and per-workspace secrets) are passed to the factory as keyword arguments.
+    """
     kind = catalog_kind(url)
-    obj = _call(resolve_factory("catalog", kind), "catalog", kind, url=url)
+    obj = _call(resolve_factory("catalog", kind), "catalog", kind, url=url, **(options or {}))
     _check(obj, Catalog, "catalog", kind)
     return cast(Catalog, obj)
 
