@@ -291,6 +291,19 @@ def test_reconstruct_verifier_survives_uncollectable_modules(tmp_path: Path) -> 
     assert run["passed"] == {"tests/test_ok.py::test_ok"}
 
 
+def test_reconstruct_verifier_runs_only_the_known_suite(tmp_path: Path) -> None:
+    # Suite files can hold tests onboarding never ran (stress parametrizations); they must not run.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_s.py").write_text(
+        "import pytest\n\ndef test_known():\n    pass\n\n"
+        "@pytest.mark.parametrize('i', range(3))\ndef test_stress(i):\n    pass\n"
+    )
+    spec = {"pythonpath": ".", "per_test_timeout_s": 10, "total_timeout_s": 60}
+    run = rverify.run_pytest(repo, ["tests/test_s.py"], spec, ["tests/test_s.py::test_known"])
+    assert run["passed"] == {"tests/test_s.py::test_known"}
+
+
 @pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="per-test timeout needs SIGALRM")
 @pytest.mark.parametrize("module", [rverify, tverify])
 def test_family_verifiers_time_out_looping_tests(

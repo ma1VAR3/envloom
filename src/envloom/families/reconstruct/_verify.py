@@ -36,16 +36,18 @@ SCRUB_NAMES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py"})
 SCRUB_SUFFIXES = frozenset({".pth", ".so", ".pyd"})
 
 
-# Puts the import roots (argv[2], JSON, relative to the working directory) on sys.path and, when
-# argv[1] > 0, enforces a per-test timeout with SIGALRM (images without pytest-timeout), then runs
-# pytest. ``-o pythonpath=`` would be simpler but crashes pytest < 8 when the repository has no
-# pytest ini section. Same bootstrap as envloom.materialize.verifier_kit.
+# Puts the import roots (argv[2], JSON, relative to the working directory) on sys.path, when
+# argv[1] > 0 enforces a per-test timeout with SIGALRM (images without pytest-timeout), keeps only
+# the node IDs listed in the JSON file argv[3] ("-" keeps everything), then runs pytest.
+# ``-o pythonpath=`` would be simpler but crashes pytest < 8 when the repository has no pytest ini
+# section. Same bootstrap as envloom.materialize.verifier_kit.
 _PYTEST_BOOT = """
 import json, os, signal, sys
 import pytest
 
 LIMIT = float(sys.argv[1])
 sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[2])]
+KEEP = set(json.loads(open(sys.argv[3], encoding="utf-8").read())) if sys.argv[3] != "-" else None
 
 
 def _alarm(signum, frame):
@@ -76,7 +78,18 @@ class _Timeout:
         yield from _timed()
 
 
-sys.exit(pytest.main(sys.argv[3:], plugins=[_Timeout()] if LIMIT > 0 else []))
+# Test files can hold tests onboarding never ran (thousands of stress parametrizations); only the
+# known suite may execute.
+class _Select:
+    def pytest_collection_modifyitems(self, config, items):
+        dropped = [i for i in items if i.nodeid not in KEEP]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+            items[:] = [i for i in items if i.nodeid in KEEP]
+
+
+plugins = ([_Timeout()] if LIMIT > 0 else []) + ([_Select()] if KEEP is not None else [])
+sys.exit(pytest.main(sys.argv[4:], plugins=plugins))
 """
 
 
@@ -157,9 +170,19 @@ def junit_outcomes(xml_path: Path, root: Path | None = None) -> tuple[set[str], 
     return passed, failed
 
 
-def run_pytest(work: Path, targets: list[str], spec: dict[str, Any]) -> dict[str, Any]:
-    """Run pytest in ``work`` and return passed node IDs plus run metadata."""
+def run_pytest(
+    work: Path, targets: list[str], spec: dict[str, Any], keep: list[str] | None = None
+) -> dict[str, Any]:
+    """Run pytest in ``work`` and return passed node IDs plus run metadata.
+
+    ``keep`` restricts the run to exactly these node IDs; other collected tests are deselected.
+    """
     xml = work.parent / "junit.xml"
+    selection = "-"
+    if keep is not None:
+        sel = work.parent / "selected.json"
+        sel.write_text(json.dumps(sorted(keep)), encoding="utf-8")
+        selection = str(sel)
     cmd = [
         sys.executable,
         "-B",
@@ -168,6 +191,7 @@ def run_pytest(work: Path, targets: list[str], spec: dict[str, Any]) -> dict[str
         _PYTEST_BOOT,
         _builtin_timeout(float(spec["per_test_timeout_s"])),
         json.dumps(str(spec["pythonpath"]).split()),
+        selection,
         "-q",
         "-p",
         "no:cacheprovider",
@@ -325,7 +349,7 @@ def verify(app: Path, tests: Path) -> dict[str, Any]:
                 shutil.copyfile(tests / "suite" / rel, dst)
             # Only the suite files onboarding collected; other modules under the test roots
             # may not even import in this environment.
-            run = run_pytest(work, list(spec["suite_files"]), spec)
+            run = run_pytest(work, list(spec["suite_files"]), spec, list(spec["tests_all"]))
             units, regressions = grade(spec, run["passed"], work, tests / "originals")
         solved = sum(1 for u in units if u["outcome"] == "solved")
         binary = 1.0 if solved == len(units) and not regressions else 0.0
