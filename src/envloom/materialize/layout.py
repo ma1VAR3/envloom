@@ -89,10 +89,11 @@ def defined_tests(source: str) -> set[tuple[str, ...]]:
 
 
 def with_defining_classes(source: str, keys: Iterable[tuple[str, ...]]) -> set[tuple[str, ...]]:
-    """``keys`` plus ``(base, method)`` for each ``(cls, method)`` inherited from a module class.
+    """``keys`` plus ``(base, method)`` for every module ancestor of ``cls`` defining ``method``.
 
-    Removing an inherited test from its subclass is a no-op; the method must go from the base
-    class that defines it (same rule as ``envloom.onboarding.strip_hidden_tests``).
+    Removing an inherited test from its subclass is a no-op, and removing an override exposes
+    the base definition under the same node ID; every definition along the chain must go (same
+    rule as ``envloom.onboarding`` test groups).
     """
     out = set(keys)
     try:
@@ -108,21 +109,17 @@ def with_defining_classes(source: str, keys: Iterable[tuple[str, ...]]) -> set[t
             }
             bases[node.name] = [b.id for b in node.bases if isinstance(b, ast.Name)]
 
-    def owner(cls: str, method: str, seen: frozenset[str]) -> str | None:
-        if method in methods.get(cls, set()):
-            return cls
+    def definers(cls: str, method: str, seen: set[str]) -> set[str]:
+        found = {cls} if method in methods.get(cls, set()) else set()
         for base in bases.get(cls, []):
             if base in methods and base not in seen:
-                found = owner(base, method, seen | {base})
-                if found is not None:
-                    return found
-        return None
+                seen.add(base)
+                found |= definers(base, method, seen)
+        return found
 
     for key in list(out):
         if len(key) == 2:
-            found = owner(key[0], key[1], frozenset({key[0]}))
-            if found is not None and found != key[0]:
-                out.add((found, key[1]))
+            out |= {(c, key[1]) for c in definers(key[0], key[1], {key[0]})}
     return out
 
 

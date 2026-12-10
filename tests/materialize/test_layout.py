@@ -26,3 +26,12 @@ def test_with_defining_classes_adds_the_base_that_defines_an_inherited_test() ->
     )
     keys = {("TestA", "test_fold"), ("TestA", "test_own"), ("test_free",)}
     assert with_defining_classes(source, keys) == keys | {("Mixin", "test_fold")}
+
+
+def test_with_defining_classes_covers_overridden_base_definitions() -> None:
+    source = (
+        "class TestBase:\n    def test_status(self): pass\n\n"
+        "class TestPackrat(TestBase):\n    def test_status(self): pass\n"
+    )
+    keys = {("TestPackrat", "test_status")}
+    assert with_defining_classes(source, keys) == keys | {("TestBase", "test_status")}

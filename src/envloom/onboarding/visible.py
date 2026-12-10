@@ -69,6 +69,40 @@ def _defining_class(defs: _FileDefs, cls: str, method: str, seen: set[str]) -> s
     return None
 
 
+def _root_defining_class(defs: _FileDefs, cls: str, method: str) -> str | None:
+    """The most basic module class defining ``method`` along ``cls``'s inheritance chain.
+
+    An override (pyparsing's ``Test04_WithPackrat.test000_…`` over ``Test02_WithoutPackrat``)
+    shares the group of the base definition: removing only the override would leave the node ID
+    collecting the inherited base method.
+    """
+    owner = _defining_class(defs, cls, method, set())
+    seen: set[str] = set()
+    while owner is not None and owner not in seen:
+        seen.add(owner)
+        parent = None
+        for base in defs.classes[owner][1]:
+            parent = _defining_class(defs, base, method, set(seen))
+            if parent is not None:
+                break
+        if parent is None:
+            return owner
+        owner = parent
+    return owner
+
+
+def _definers(defs: _FileDefs, cls: str, method: str, seen: set[str]) -> set[str]:
+    """Every module class along ``cls``'s inheritance chain that defines ``method``."""
+    if cls in seen or cls not in defs.classes:
+        return set()
+    seen.add(cls)
+    methods, bases = defs.classes[cls]
+    found = {cls} if method in methods else set()
+    for base in bases:
+        found |= _definers(defs, base, method, seen)
+    return found
+
+
 @dataclass(slots=True)
 class TestGroups:
     """Mapping of node IDs to test groups."""
@@ -106,7 +140,7 @@ def group_tests(root: Path, node_ids: Iterable[str]) -> TestGroups:
         if defs is not None and len(parts) == 1 and parts[0] in defs.functions:
             key = f"{path}::{parts[0]}"
         elif defs is not None and len(parts) >= 2:
-            owner = _defining_class(defs, parts[-2], parts[-1], set())
+            owner = _root_defining_class(defs, parts[-2], parts[-1])
             if owner is not None:
                 key = f"{path}::{owner}::{parts[-1]}"
         if key is None:
@@ -160,8 +194,9 @@ def strip_hidden_tests(root: Path, all_tests: Iterable[str], hidden: Iterable[st
     files whose tests (among ``all_tests``) are all hidden are deleted; in mixed files every test
     function with at least one hidden node ID (any parametrization) is removed, keyed by the node
     ID's ``(class..., function)``; files not mentioned in ``all_tests`` are kept; unparsable mixed
-    files are deleted. Extension: a hidden test inherited from a base class defined in the same
-    file also removes the method from that base class (otherwise it would leak).
+    files are deleted. Extension: a hidden test inherited from (or overriding) a method of a base
+    class defined in the same file also removes every definition along that chain (otherwise the
+    node ID would still collect the base method).
 
     Returns:
         The visible node IDs that remain shipped.
@@ -186,9 +221,7 @@ def strip_hidden_tests(root: Path, all_tests: Iterable[str], hidden: Iterable[st
         if defs is not None:
             for key in list(drop):
                 if len(key) >= 2:
-                    owner = _defining_class(defs, key[-2], key[-1], set())
-                    if owner is not None and owner != key[-2]:
-                        drop.add((owner, key[-1]))
+                    drop |= {(c, key[-1]) for c in _definers(defs, key[-2], key[-1], set())}
         try:
             module = cst.parse_module(path.read_text(encoding="utf-8"))
         except cst.ParserSyntaxError:

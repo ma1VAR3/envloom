@@ -149,6 +149,9 @@ All notable user-visible changes are documented here. The format follows
   fail the oracle gates.
 - testwrite withholding removes an inherited test from the base class that defines it, as
   onboarding does for hidden tests. Mixin tests (dateutil's `TzFoldMixin`) no longer leak.
+- Test groups put an overriding test method in the group of the base definition it overrides.
+  Hiding only the override left the node ID collecting the base method (pyparsing's packrat
+  test classes), which failed the bugfix leak gate.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).
