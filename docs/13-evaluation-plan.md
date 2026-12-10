@@ -44,6 +44,42 @@ trained on, with diminishing returns and repo-specific transfer). Measure:
   Beta + Thompson, GRESO-style skipping, fixed ladder/easy-first).
 Also used for hyperparameter sensitivity.
 
+#### `envloom.sim` public API (E-01, E-02) [DEFAULT, Phase 2]
+
+- **Ground truth.** `SimWorld.generate(WorldConfig(seed, n_repos, units_per_repo, ...))` returns synthetic repo
+  profiles (`synthetic://` sources, status `accepted`), validated units of family `synthetic` with features
+  (`size`, `complexity`, `n_tests`, `op`, `hidden`; some units share a function, hence an exclusivity key) and
+  `world.truth: GroundTruth` (feature weights, every `b_u`, repo offsets `ρ`, σ's, `λ`, knob effects, regression
+  model). By default the success model is exactly [06 §2](06-difficulty-model.md)
+  with its default hyperparameters; knob effects (`hint_level` +0.6, `stated_count` +0.3, `decoys` −0.4 per
+  step) and `λ = 0.3` are illustrative. `Misspecification(discrimination_sd, interaction_sd,
+  feature_nonlinearity, load_shape, n_skills)` departs from it for robustness tests. Per-task residuals are keyed
+  by variant ID.
+- **Students.** `SimulatedStudent(world, StudentConfig(seed, curve, walk_sd, repo_sd, skill_sd, reward_mode,
+  infra_error_rate))` with `curve` one of `FixedCurve(theta)`, `ScheduledCurve(thetas)` (one per version) or
+  `TrainingCurve(theta0, gain, scale, transfer, signal)`: ability `theta0 + gain·(1 − exp(−E/scale))` with
+  experience `E_repo = transfer·N_all + (1 − transfer)·N_repo`, where N counts trained groups with mixed outcomes
+  (or `4·var(rewards)` with `signal="variance"`). `rollouts(spec_or_task, n, policy_version=, group_id=,
+  is_eval_only=)` and `run(targets, group_size)` return schema-valid `RolloutResult`s (per-unit outcomes,
+  regressions, binary or fraction reward, optional injected infra errors). `train(results)` accumulates
+  experience (infra errors and eval-only rollouts ignored); `advance()` starts version `<name>-v<i+1>`, which
+  absorbs it; older versions stay usable (D-19). Truth for metrics: `true_theta(version, repo_id)` (`repo_id=None`:
+  mean over repos), `version(v)` (experience, walk), `pass_probability(target, version)` and
+  `unit_success_probability(...)` (η integrated by Gauss–Hermite quadrature, 48 nodes).
+- **Task IDs.** A variant spec's rollouts carry the ID its stub task would get (`stub_task_id(spec)`), so results
+  from specs and from materialized tasks agree.
+- **Synthetic workspace.** `create_synthetic_workspace(location, world, config=, storage=, catalog=)` initializes
+  an ordinary workspace with only the `synthetic` family enabled (`teacher.families_mix: {synthetic: 1.0}`),
+  stores the world config in `families.synthetic.world`, writes `repos/<id>/profile.json`, upserts the repos as
+  accepted and builds pools through the normal asset-build path. `load_world(ws)` regenerates the truth.
+  `Workspace.sample_specs("synthetic", ...)` works unchanged. Stub tasks: `materialize_synthetic(ws, spec)`
+  writes `instruction.md`, `task.toml`, `tests/sim.json` and a `tests/test.sh` that only reports that the task is
+  simulated, with gates off (the common gates need a repository image). The `synthetic` family is registered
+  through the `envloom.families` entry point and only accepts `synthetic://` repositories.
+- **Determinism.** All draws use `envloom.seeding` scopes (`sim/world/...`, `sim/<student>/rollout/<rollout_id>`);
+  rollout and group IDs are sequential per student, so the same seeds and call sequence give byte-identical
+  results.
+
 ### E2 — Predicting unbuilt variants (≈ $20–40)
 On 2–3 repos: run a designed set of variants (random unit subsets, n from 1 to ~12, with knob variations) with 2 cheap
 profiles, 4 rollouts each. Fit on a subset of units/variants; predict held-out variants and held-out repos. Metrics:

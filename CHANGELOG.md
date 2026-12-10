@@ -7,6 +7,11 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `envloom.sim`: synthetic worlds (repos, units with features, ground truth following the difficulty
+  model's structure, optional misspecification) and seeded simulated students with fixed, scheduled or
+  learning-from-training ability curves that return `RolloutResult`s with per-unit outcomes (E-01).
+- `envloom.sim.create_synthetic_workspace`: a ready workspace without Docker or onboarding, backed by the new
+  `synthetic` family (stub tasks, entry point `synthetic`) (E-02).
 - Storage backends: `LocalStorage` (atomic writes) and `FsspecStorage` for any fsspec URL, including
   S3-compatible stores (`envloom[s3]`), with an LRU-bounded local working-set cache for `materialize()`.
 - `SqlCatalog` on SQLAlchemy Core: SQLite (WAL) by default, PostgreSQL via `envloom[postgres]`, shipped

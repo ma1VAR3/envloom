@@ -125,6 +125,7 @@ families:                                   # full defaults: `envloom families c
     agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096, storage_mb: 10240}
   detect: {enabled: false}                  # test-only in v1
   imported: {enabled: true}
+  synthetic: {enabled: true, world: null}   # envloom.sim only; set by create_synthetic_workspace (13 §E1)
 
 difficulty:                                 # 06
   model: irt_v1
