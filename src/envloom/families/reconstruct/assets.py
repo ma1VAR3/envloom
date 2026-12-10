@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import libcst as cst
 
 from envloom.families._common import cst as cstx
-from envloom.families._common.pyrun import PytestJob, run_pytest_jobs
+from envloom.families._common.pyrun import PytestJob, run_jobs_after_baseline
 from envloom.families._common.repo import (
     RepoIndices,
     file_line_range,
@@ -136,6 +136,10 @@ def build_reconstruct_assets(
             _Candidate(rec, unit_id, sha256_hex(original.encode()), tuple(covering), stubbed)
         )
 
+    if cfg.max_functions is not None and len(candidates) > cfg.max_functions:
+        rng = ctx.rng("assets", repo_id, family_name, "functions")
+        keep = sorted(int(i) for i in rng.choice(len(candidates), cfg.max_functions, replace=False))
+        candidates = [candidates[i] for i in keep]
     new_units = _validate(family_name, family_version, repo, rav, idx, tree, candidates, cfg, ctx)
     for u in new_units:
         if u.status == "rejected":
@@ -172,16 +176,19 @@ def _validate(
     library_files = sorted({c.rec.file for c in candidates})
     _, roots = package_layout(library_files, tree)
     all_covering = sorted({t for c in candidates for t in c.covering})
-    jobs = [PytestJob(_CLEAN_JOB, tuple(all_covering))]
-    jobs += [PytestJob(c.unit_id, c.covering, {c.rec.file: c.stubbed_source}) for c in candidates]
-    results = run_pytest_jobs(
+    jobs = [PytestJob(c.unit_id, c.covering, {c.rec.file: c.stubbed_source}) for c in candidates]
+    results = run_jobs_after_baseline(
         ctx,
         repo.repo_id,
         tree,
+        PytestJob(_CLEAN_JOB, tuple(all_covering)),
         jobs,
         pythonpath=roots,
         timeout_s=cfg.build_test_timeout_s,
+        per_test_cap_s=cfg.verifier.per_test_timeout_s,
+        per_test_timeout_s=cfg.build_per_test_timeout_s,
         batch_size=cfg.build_batch_size,
+        workers=cfg.build_workers,
         cpus=cfg.verifier.cpus,
         memory_mb=cfg.verifier.memory_mb,
     )

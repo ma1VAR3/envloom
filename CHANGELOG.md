@@ -106,6 +106,9 @@ All notable user-visible changes are documented here. The format follows
   `ENVLOOM_APP_DIR`, `ENVLOOM_TESTS_DIR` and `ENVLOOM_LOG_DIR` (Harbor paths by default).
 
 ### Changed
+- testwrite and reconstruct build units through the shared verifier-kit batch runner (the separate
+  in-sandbox driver was removed): per-test timeouts derived from the clean run, parallel validation
+  containers (`build_workers`), and an optional `max_functions` cap.
 - One verifier harness (`envloom.gates.harness`) for every family: it emulates Harbor's separate
   verifier container (only declared `artifacts` are uploaded) and checks overlay hashes; the
   testwrite/reconstruct copy of the runner was removed.

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from envloom.errors import EnvloomError
-from envloom.families._common.pyrun import PytestJob, PytestJobResult, run_pytest_jobs
+from envloom.families._common.pyrun import PytestJob, PytestJobResult, run_jobs_after_baseline
 from envloom.families._common.repo import (
     RepoIndices,
     Tree,
@@ -113,6 +113,15 @@ def build_testwrite_assets(
         if not is_test_file(rec.file) and "<locals>" not in rec.qualname and rec.file in tree:
             by_file[rec.file].append(rec.qualname)
 
+    if cfg.max_functions is not None:
+        pairs = [(f, q) for f in sorted(by_file) for q in sorted(by_file[f])]
+        if len(pairs) > cfg.max_functions:
+            rng = ctx.rng("assets", repo_id, family_name, "functions")
+            keep = sorted(int(i) for i in rng.choice(len(pairs), cfg.max_functions, replace=False))
+            by_file = defaultdict(list)
+            for i in keep:
+                by_file[pairs[i][0]].append(pairs[i][1])
+
     candidates: list[_Candidate] = []
     for file in sorted(by_file):
         source = tree[file][0].decode("utf-8")
@@ -218,16 +227,20 @@ def _validate(
     all_tests = sorted(
         {t for c in candidates for t in c.covering} | {t for ts in file_tests.values() for t in ts}
     )
-    jobs = [PytestJob(_CLEAN_JOB, tuple(all_tests)), *rewrite_jobs]
+    jobs = [*rewrite_jobs]
     jobs += [PytestJob(c.unit_id, c.covering, {c.mutant.file: c.mutated}) for c in candidates]
-    results = run_pytest_jobs(
+    results = run_jobs_after_baseline(
         ctx,
         repo.repo_id,
         tree,
+        PytestJob(_CLEAN_JOB, tuple(all_tests)),
         jobs,
         pythonpath=roots,
         timeout_s=cfg.build_test_timeout_s,
+        per_test_cap_s=cfg.verifier.per_test_timeout_s,
+        per_test_timeout_s=cfg.build_per_test_timeout_s,
         batch_size=cfg.build_batch_size,
+        workers=cfg.build_workers,
         cpus=cfg.verifier.cpus,
         memory_mb=cfg.verifier.memory_mb,
     )

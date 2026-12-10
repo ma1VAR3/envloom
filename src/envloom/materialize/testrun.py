@@ -21,7 +21,14 @@ from envloom.materialize import verifier_kit
 from envloom.sandbox.base import ExecRequest, ImageRef, SandboxBackend
 from envloom.schemas._base import Record
 
-__all__ = ["RunOutcome", "TestOutcome", "TestRun", "copy_repo", "run_test_batch"]
+__all__ = [
+    "RunOutcome",
+    "TestOutcome",
+    "TestRun",
+    "copy_repo",
+    "derived_test_timeout",
+    "run_test_batch",
+]
 
 TestOutcome = Literal["passed", "failed", "error", "skipped", "missing"]
 
@@ -57,6 +64,17 @@ class RunOutcome(Record):
     def import_failure(self) -> bool:
         """Whether some requested test was never reported (collection or import error)."""
         return any(o == "missing" for o in self.outcomes.values())
+
+
+def derived_test_timeout(
+    clean_suite_s: float, cap_s: float, *, factor: float = 5.0, minimum_s: float = 10.0
+) -> float:
+    """Build-time per-test timeout from a clean run of the covering tests [DEFAULT].
+
+    The clean run bounds every single clean test, so a test that needs ``factor`` times as long
+    under a modification is (almost surely) a hang. Capped at the verifier's per-test timeout.
+    """
+    return min(float(cap_s), max(float(minimum_s), factor * clean_suite_s))
 
 
 def copy_repo(src: Path, dst: Path) -> Path:

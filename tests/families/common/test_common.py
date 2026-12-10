@@ -7,7 +7,6 @@ import pytest
 
 from envloom.errors import EnvloomError
 from envloom.families._common import cst as cstx
-from envloom.families._common._driver import junit_outcomes as driver_junit
 from envloom.families._common.harbor import Resources, TaskFiles, task_toml
 from envloom.families._common.repo import (
     is_test_file,
@@ -30,11 +29,9 @@ JUNIT = """<?xml version="1.0"?><testsuites><testsuite>
 def test_junit_parsing(tmp_path: Path) -> None:
     xml = tmp_path / "j.xml"
     xml.write_text(JUNIT)
-    passed, failed, collection = driver_junit(xml)
+    passed, failed = rverify.junit_outcomes(xml)
     assert passed == {"tests/test_a.py::test_x[1]"}
     assert failed == {"tests/test_a.py::TestK::test_y"}
-    assert collection is True
-    assert rverify.junit_outcomes(xml) == (passed, failed)
     assert tverify.junit_outcomes(xml)[0] == passed
 
 
@@ -249,14 +246,6 @@ def test_verifier_artifact_scrubbing(tmp_path: Path) -> None:
     assert not tverify.run_is_green({"timed_out": False, "failed": set(), "exit_code": 2})
 
 
-def test_driver_main_without_jobs(tmp_path: Path) -> None:
-    from envloom.families._common import _driver
-
-    (tmp_path / "jobs.json").write_text(json.dumps({"pythonpath": ".", "timeout_s": 1, "jobs": []}))
-    assert _driver.main(["x", str(tmp_path / "jobs.json"), str(tmp_path / "out/r.json")]) == 0
-    assert json.loads((tmp_path / "out/r.json").read_text()) == []
-
-
 def test_entry_points_register_both_families() -> None:
     from envloom.families.registry import clear_registry, get_family, load_entry_point_families
 
@@ -268,12 +257,9 @@ def test_entry_points_register_both_families() -> None:
         clear_registry()
 
 
-def test_every_pytest_runner_sets_import_roots_without_ini(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_every_pytest_runner_sets_import_roots_without_ini(tmp_path: Path) -> None:
     # pytest < 8 crashes on ``-o pythonpath=`` when the repository has no pytest ini section;
     # every runner therefore puts the import roots on sys.path itself (src layout, no ini here).
-    from envloom.families._common import _driver
     from envloom.materialize import verifier_kit as kit
 
     repo = tmp_path / "repo"
@@ -287,7 +273,5 @@ def test_every_pytest_runner_sets_import_roots_without_ini(
     spec = {"pythonpath": "src", "per_test_timeout_s": 10, "total_timeout_s": 60}
 
     assert kit.run_pytest(repo, [node], pythonpath=["src"])["outcomes"] == {node: "passed"}
-    monkeypatch.chdir(repo)
-    assert _driver.run_pytest([node], "src", 60.0)["passed"] == [node]
     assert node in rverify.run_pytest(repo, [node], spec)["passed"]
     assert tverify.run_pytest(repo, [node], spec, 60.0, [])["exit_code"] == 0

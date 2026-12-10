@@ -103,6 +103,9 @@ families:                                   # full defaults: `envloom families c
     output_dir: tests/generated
     build_batch_size: 50
     build_test_timeout_s: 300
+    build_per_test_timeout_s: null   # null: max(10 s, 5 x clean run of the covering tests), capped
+    build_workers: 4                 # validation containers at once
+    max_functions: null              # cap candidate functions per repo (deterministic sample)
     verifier: {per_test_timeout_s: 60, total_timeout_s: 1200, min_mutant_timeout_s: 10,
                fast_clean_run_s: 20, max_workers: 4, cpus: 2, memory_mb: 4096}
     agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096, storage_mb: 10240}
@@ -115,6 +118,9 @@ families:                                   # full defaults: `envloom families c
     reward: {default_mode: binary, infra_error_reward: 0}
     build_batch_size: 50
     build_test_timeout_s: 300
+    build_per_test_timeout_s: null   # null: max(10 s, 5 x clean run of the covering tests), capped
+    build_workers: 4                 # validation containers at once
+    max_functions: null              # cap candidate functions per repo (deterministic sample)
     verifier: {per_test_timeout_s: 60, total_timeout_s: 1200, cpus: 2, memory_mb: 4096}
     agent: {timeout_s: 10800, cpus: 2, memory_mb: 4096, storage_mb: 10240}
   detect: {enabled: false}                  # test-only in v1

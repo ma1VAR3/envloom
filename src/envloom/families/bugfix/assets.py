@@ -40,7 +40,13 @@ from envloom.families.bugfix.llm_roles import (
 )
 from envloom.ids import canonical_json, make_unit_id, sha256_hex
 from envloom.materialize.layout import find_package_dir, pythonpath_for, ship_visible_tests
-from envloom.materialize.testrun import RunOutcome, TestRun, copy_repo, run_test_batch
+from envloom.materialize.testrun import (
+    RunOutcome,
+    TestRun,
+    copy_repo,
+    derived_test_timeout,
+    run_test_batch,
+)
 from envloom.materialize.verifier_kit import text_fingerprint
 from envloom.mutation import (
     MISSING_BEHAVIOR_OPERATORS,
@@ -545,8 +551,12 @@ class _Builder:
         if a.build_per_test_timeout_s is None:
             # The whole clean suite bounds every single clean test, so a covering subset that
             # needs several times as long under a mutant is (almost surely) a hang.
-            derived = max(float(a.build_timeout_min_s), a.build_timeout_factor * out.duration_s)
-            self.test_timeout_s = min(float(self.cfg.verifier.per_test_timeout_s), derived)
+            self.test_timeout_s = derived_test_timeout(
+                out.duration_s,
+                self.cfg.verifier.per_test_timeout_s,
+                factor=a.build_timeout_factor,
+                minimum_s=a.build_timeout_min_s,
+            )
             self.log.info("build-time per-test timeout %.1f s", self.test_timeout_s)
         # A failing covering run at least this long contains a timed-out test. The second term
         # keeps slow but legitimate subsets of a large suite from being misread as hangs.

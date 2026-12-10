@@ -99,3 +99,10 @@ class ReconstructConfig(Record):
     """Timeout of one validation pytest run while building units."""
     build_batch_size: int = Field(default=50, ge=1)
     """Validation jobs per sandbox container."""
+    build_per_test_timeout_s: float | None = Field(default=None, gt=0)
+    """Per-test timeout while building units; ``None`` derives it from the clean run of the
+    covering tests (``max(10 s, 5 x clean time)``, capped at the verifier's per-test timeout)."""
+    build_workers: int = Field(default=4, ge=1)
+    """Validation containers running at once."""
+    max_functions: int | None = Field(default=None, ge=1)
+    """Limit the number of candidate functions per repository (sampled deterministically)."""
