@@ -115,8 +115,8 @@ def test_context_implements_family_contexts(ws: Workspace) -> None:
             ctx.repo_asset(MINILIB_REPO_ID, "nope")  # type: ignore[arg-type]
         assert ctx.repo(MINILIB_REPO_ID).name == "minilib"
         assert isinstance(ctx.sandbox, UnsafeLocalSandbox)
-        image = ctx.repo_image(MINILIB_REPO_ID)
-        assert image.tag.startswith("unsafe-local-") and ctx.repo_image(MINILIB_REPO_ID) == image
+        with pytest.raises(WorkspaceError, match="base image"):  # fixture profile has no images
+            ctx.repo_image(MINILIB_REPO_ID)
         expected = make_rng(7, "bugfix", "x").integers(1 << 30)
         assert ctx.rng("x").integers(1 << 30) == expected
         ctx.save_units([make_unit(1), make_unit(2, family="testwrite")])
@@ -124,7 +124,7 @@ def test_context_implements_family_contexts(ws: Workspace) -> None:
         assert ctx.units(["u-000000000002"])[0].family == "testwrite"
         assert ctx.family_config["enabled"] is True
         assert ctx.runner is None
-        assert ctx.llm is None  # no LLM role enabled for bugfix in this config
+        assert ctx.llm is not None  # bugfix enables Tier-2 roles by default (docs/10)
         scratch = ctx.scratch_dir
         assert scratch.is_dir()
     assert not scratch.exists()
@@ -150,18 +150,19 @@ class Fam:
 
 
 def test_llm_for_and_family_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    families = {
-        "bugfix": {"enabled": True, "llm": {"naturalize": {"enabled": True}}},
-        "testwrite": {"depth": "deep"},
-    }
+    families = {"bugfix": {"enabled": True, "llm": {"naturalize": {"enabled": True}}}}
     with Workspace.init(tmp_path / "w", config=cfg(tmp_path, families=families)) as w:
         assert isinstance(w.llm, CachedLLMClient)
         assert w.llm_for("bugfix") is w.llm
         assert w.llm_for("reconstruct") is None
+        bad = {"testwrite": {"depth": "deep"}}  # not a key of the real TestwriteConfig
+        with (
+            Workspace.init(tmp_path / "w2", config=cfg(tmp_path, families=bad)) as w2,
+            pytest.raises(ConfigError, match="testwrite"),
+        ):
+            w2.family_config("testwrite")
         monkeypatch.setattr("envloom.workspace.core.get_family", lambda name: Fam())
         assert w.family_config("reconstruct") == {"enabled": True, "depth": 2}
-        with pytest.raises(ConfigError, match="testwrite"):
-            w.family_config("testwrite")
 
 
 def test_jobs_and_events(ws: Workspace) -> None:
@@ -213,8 +214,6 @@ def test_remote_workspace_needs_explicit_catalog(tmp_path: Path) -> None:
 
 
 def test_stubs_name_their_phase(ws: Workspace) -> None:
-    with pytest.raises(NotImplementedError, match="integration"):
-        ws.build_assets()
     with pytest.raises(NotImplementedError, match="Phase 3"):
         ws.calibrate(None, budget_usd=1)  # type: ignore[arg-type]
     with pytest.raises(NotImplementedError, match="Phase 4"):
