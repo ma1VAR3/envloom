@@ -29,7 +29,7 @@ current policy.
 |---|---|---|---|
 | `n` (units) | 1–20 | harder up | Number of functions removed |
 | `keep_docstring` | true / false | harder when false | Keep the removed function's docstring and signature comments |
-| `keep_tests_visible` | `all` / `none` / `partial` | harder with none | Whether the killing tests ship with the task (hidden tests always exist in the verifier) |
+| `keep_tests_visible` | `all` / `partial` / `none` | harder with none (`harder_up` along this order) | Whether the killing tests ship with the task (hidden tests always exist in the verifier) |
 | `stub_style` | `raise` / `pass` / `delete` | harder with delete | `raise NotImplementedError`, an empty `pass` body, or the whole function removed (signature must be inferred from call sites) |
 | `hint_level` | 0–2 | harder at lower values | 1 = list the functions to implement (default for `raise`/`pass`, which reveal them anyway); 2 = also list the tests that exercise them |
 
