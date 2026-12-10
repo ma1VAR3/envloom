@@ -7,15 +7,12 @@ one hidden case) is removed entirely, so hidden cases never leak [DEFAULT, ``doc
 """
 
 # libcst visitor methods are named after node types.
-# ruff: noqa: N802
 
-from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-import libcst as cst
-
 from envloom.errors import EnvloomError
+from envloom.onboarding.visible import strip_hidden_tests
 
 __all__ = [
     "LayoutError",
@@ -77,62 +74,13 @@ def pythonpath_for(package_dir: str) -> list[str]:
     return sorted({parent if parent else ".", "."})
 
 
-class _DropTests(cst.CSTTransformer):
-    def __init__(self, drop: set[tuple[str, ...]]) -> None:
-        super().__init__()
-        self.drop = drop
-        self._classes: list[str] = []
-
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
-        self._classes.append(node.name.value)
-        return True
-
-    def leave_ClassDef(
-        self, original_node: cst.ClassDef, updated_node: cst.ClassDef
-    ) -> cst.ClassDef | cst.RemovalSentinel:
-        self._classes.pop()
-        return updated_node
-
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
-        return False
-
-    def leave_FunctionDef(
-        self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef
-    ) -> cst.FunctionDef | cst.RemovalSentinel:
-        key = (*self._classes, original_node.name.value)
-        return cst.RemoveFromParent() if key in self.drop else updated_node
-
-
 def ship_visible_tests(root: Path, all_tests: Sequence[str], hidden: Iterable[str]) -> set[str]:
     """Remove hidden tests from the test files under ``root`` (modified in place).
 
-    Files whose tests are all hidden are deleted; mixed files lose every test function that has
-    at least one hidden node ID. Files not mentioned in ``all_tests`` (helpers, data) are kept.
+    Delegates to :func:`envloom.onboarding.strip_hidden_tests`, which also builds the repo base
+    image's ``/app``, so emulated trees and the real image can never differ.
 
     Returns:
         The visible node IDs that remain shipped (the agent can run them).
     """
-    hidden_set = set(hidden)
-    by_file: dict[str, list[str]] = defaultdict(list)
-    for nodeid in all_tests:
-        by_file[nodeid_file(nodeid)].append(nodeid)
-    shipped: set[str] = set()
-    for file in sorted(by_file):
-        nodeids = by_file[file]
-        path = root / file
-        hidden_here = [n for n in nodeids if n in hidden_set]
-        if not hidden_here:
-            shipped.update(nodeids)
-            continue
-        if len(hidden_here) == len(nodeids) or not path.is_file():
-            path.unlink(missing_ok=True)
-            continue
-        drop = {nodeid_key(n) for n in hidden_here}
-        try:
-            module = cst.parse_module(path.read_text(encoding="utf-8"))
-        except cst.ParserSyntaxError:
-            path.unlink()
-            continue
-        path.write_text(module.visit(_DropTests(drop)).code, encoding="utf-8")
-        shipped.update(n for n in nodeids if nodeid_key(n) not in drop)
-    return shipped
+    return strip_hidden_tests(root, all_tests, hidden)
