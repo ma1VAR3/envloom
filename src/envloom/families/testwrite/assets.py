@@ -53,7 +53,7 @@ def default_generator() -> MutantGenerator:
 _LOCATION_DEPENDENT = re.compile(r"__file__|^\s*from\s+\.", re.M)
 
 
-def _relocatable(tree: Tree, nodeid: str) -> bool:
+def is_relocatable(tree: Tree, nodeid: str) -> bool:
     """Whether a test still works when moved into the agent's output directory.
 
     The oracle solution copies killing tests into ``output_dir``; modules that locate data
@@ -281,7 +281,7 @@ def _validate(
                 rejection = "survived"
             elif levels[m.file] is None:
                 rejection = "rewrite_invalid"
-            elif not [t for t in killing if _relocatable(tree, t)]:
+            elif not [t for t in killing if is_relocatable(tree, t)]:
                 rejection = "oracle_not_relocatable"
         rec = idx.function(m.file, m.qualname)
         visible = [t for t in killing if t not in idx.tests_hidden]
@@ -306,7 +306,7 @@ def _validate(
                     "mutant": m.model_dump(mode="json"),
                     "op": m.operator,
                     "killing_tests": {"visible": visible, "hidden": hidden},
-                    "oracle_tests": [t for t in killing if _relocatable(tree, t)],
+                    "oracle_tests": [t for t in killing if is_relocatable(tree, t)],
                     "covering_tests": len(c.covering),
                     "rewrite_level": levels[m.file],
                 },
