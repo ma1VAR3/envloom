@@ -352,3 +352,12 @@ def test_withholding_an_inherited_test_removes_it_from_its_base_class() -> None:
     out = withhold_tests(tree, {"tests/test_m.py::TestA::test_fold"})
     text = out["tests/test_m.py"][0].decode()
     assert "test_fold" not in text and "test_own" in text
+
+
+def test_keep_only_tests_treats_unittest_run_test_as_a_test() -> None:
+    source = (
+        "import unittest\n\nclass TestA(unittest.TestCase):\n    def runTest(self):\n"
+        "        pass\n\nclass TestB(unittest.TestCase):\n    def test_b(self):\n        pass\n"
+    )
+    out = cstx.keep_only_tests(source, {("TestB", "test_b")})
+    assert "runTest" not in out and "def test_b" in out

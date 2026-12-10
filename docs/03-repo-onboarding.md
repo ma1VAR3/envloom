@@ -75,7 +75,8 @@ non-flaky tests covering the target functions. The teacher uses it to adapt the 
    it MUST pass identically (excluding flaky).
 9. **Visible/hidden test split.** Seeded, stratified by test module, ratio **0.5** [DEFAULT], drawn over
    **test definitions** [DEFAULT, Phase 1]: all node IDs of one test function (parametrized cases, copies inherited
-   by subclasses in the same file, and overrides of it in such subclasses) are visible or hidden together, so hidden tests can be removed from source.
+   by subclasses in the same file, and overrides of it in such subclasses) are visible or hidden together, so
+   hidden tests can be removed from source.
    Tests whose definition cannot be located statically (doctests, generated or cross-module inherited tests) are
    always visible. Visible tests ship
    with tasks; hidden tests exist only in the verifier container. One split per repo version (shared by all tasks)

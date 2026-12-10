@@ -152,6 +152,8 @@ All notable user-visible changes are documented here. The format follows
 - Test groups put an overriding test method in the group of the base definition it overrides.
   Hiding only the override left the node ID collecting the base method (pyparsing's packrat
   test classes), which failed the bugfix leak gate.
+- testwrite oracle files drop unittest `runTest` methods that are not oracle tests. pytest
+  collects them, so they ran in the oracle's clean run.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).
