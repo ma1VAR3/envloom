@@ -69,6 +69,7 @@ postgres = [
 [project.entry-points."envloom.families"]
 bugfix = "envloom.families.bugfix:Bugfix"
 reconstruct = "envloom.families.reconstruct:ReconstructFamily"
+synthetic = "envloom.sim.family:SyntheticFamily"
 testwrite = "envloom.families.testwrite:TestwriteFamily"
 
 [dependency-groups]
