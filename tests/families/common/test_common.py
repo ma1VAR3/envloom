@@ -18,6 +18,7 @@ from envloom.families._common.repo import (
     read_tree,
     suite_root_dirs,
 )
+from envloom.families._common.units import withhold_tests
 from envloom.families.reconstruct import _verify as rverify
 from envloom.families.testwrite import _verify as tverify
 from envloom.families.testwrite.rewrite import rewrite_source
@@ -339,3 +340,15 @@ def test_junit_node_ids_come_from_classname(tmp_path: Path, module: Any) -> None
     )
     passed, failed = module.junit_outcomes(xml, tmp_path)
     assert passed == {"tests/test_legacy.py::TestBasic::test_x"} and not failed
+
+
+def test_withholding_an_inherited_test_removes_it_from_its_base_class() -> None:
+    # dateutil: TZICalTest inherits its fold tests from TzFoldMixin in the same module.
+    source = (
+        "class Mixin:\n    def test_fold(self):\n        pass\n\n"
+        "class TestA(Mixin):\n    def test_own(self):\n        pass\n"
+    )
+    tree = {"tests/test_m.py": (source.encode(), False)}
+    out = withhold_tests(tree, {"tests/test_m.py::TestA::test_fold"})
+    text = out["tests/test_m.py"][0].decode()
+    assert "test_fold" not in text and "test_own" in text

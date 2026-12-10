@@ -1,5 +1,7 @@
 """Layout helpers: class-qualified test keys for leak scans."""
 
+from envloom.materialize.layout import with_defining_classes
+
 
 def test_defined_tests_are_class_qualified_and_include_inherited() -> None:
     from envloom.materialize.layout import defined_tests
@@ -15,3 +17,12 @@ def test_defined_tests_are_class_qualified_and_include_inherited() -> None:
     assert ("TestA", "test_shared") in keys  # inherited: stripping TestA cannot remove it
     assert ("test_top",) in keys
     assert defined_tests("def broken(:\n") == set()
+
+
+def test_with_defining_classes_adds_the_base_that_defines_an_inherited_test() -> None:
+    source = (
+        "class Mixin:\n    def test_fold(self): pass\n\n"
+        "class TestA(Mixin):\n    def test_own(self): pass\n"
+    )
+    keys = {("TestA", "test_fold"), ("TestA", "test_own"), ("test_free",)}
+    assert with_defining_classes(source, keys) == keys | {("Mixin", "test_fold")}

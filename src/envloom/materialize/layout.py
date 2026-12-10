@@ -23,6 +23,7 @@ __all__ = [
     "nodeid_key",
     "pythonpath_for",
     "ship_visible_tests",
+    "with_defining_classes",
 ]
 
 
@@ -84,6 +85,44 @@ def defined_tests(source: str) -> set[tuple[str, ...]]:
 
     for cls in methods:
         out |= {(cls, m) for m in inherited(cls, frozenset({cls}))}
+    return out
+
+
+def with_defining_classes(source: str, keys: Iterable[tuple[str, ...]]) -> set[tuple[str, ...]]:
+    """``keys`` plus ``(base, method)`` for each ``(cls, method)`` inherited from a module class.
+
+    Removing an inherited test from its subclass is a no-op; the method must go from the base
+    class that defines it (same rule as ``envloom.onboarding.strip_hidden_tests``).
+    """
+    out = set(keys)
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return out
+    methods: dict[str, set[str]] = {}
+    bases: dict[str, list[str]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            methods[node.name] = {
+                n.name for n in node.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+            }
+            bases[node.name] = [b.id for b in node.bases if isinstance(b, ast.Name)]
+
+    def owner(cls: str, method: str, seen: frozenset[str]) -> str | None:
+        if method in methods.get(cls, set()):
+            return cls
+        for base in bases.get(cls, []):
+            if base in methods and base not in seen:
+                found = owner(base, method, seen | {base})
+                if found is not None:
+                    return found
+        return None
+
+    for key in list(out):
+        if len(key) == 2:
+            found = owner(key[0], key[1], frozenset({key[0]}))
+            if found is not None and found != key[0]:
+                out.add((found, key[1]))
     return out
 
 

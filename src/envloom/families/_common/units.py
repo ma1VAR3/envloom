@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from envloom.families._common import cst as cstx
 from envloom.families._common.repo import Tree, node_file, node_function
+from envloom.materialize.layout import with_defining_classes
 from envloom.schemas.unit import Unit
 
 __all__ = ["killing_tests", "withhold_tests"]
@@ -32,5 +33,7 @@ def withhold_tests(tree: Tree, tests: set[str]) -> Tree:
         if file not in tree:
             continue
         data, executable = tree[file]
-        out[file] = (cstx.drop_tests(data.decode("utf-8"), funcs, file).encode(), executable)
+        source = data.decode("utf-8")
+        funcs = with_defining_classes(source, funcs)  # inherited tests leave with their base
+        out[file] = (cstx.drop_tests(source, funcs, file).encode(), executable)
     return out

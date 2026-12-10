@@ -147,6 +147,8 @@ All notable user-visible changes are documented here. The format follows
 - Gate emulation adds the files the repo base image build writes under `/app` (e.g. an
   install-time `_version.py`, recorded as `base/generated.json`). Version-check tests no longer
   fail the oracle gates.
+- testwrite withholding removes an inherited test from the base class that defines it, as
+  onboarding does for hidden tests. Mixin tests (dateutil's `TzFoldMixin`) no longer leak.
 
 ### Removed
 - `resources.docker_backend` (replaced by `backends.sandbox`).
