@@ -80,6 +80,24 @@ Also used for hyperparameter sensitivity.
   rollout and group IDs are sequential per student, so the same seeds and call sequence give byte-identical
   results.
 
+#### E1 results (2026-12-10, [spike](spikes/E1-simulated-students.md))
+
+Runner: `envloom.sim.experiments` (`run_static`, `run_learning`), stub teacher `envloom.sim.curriculum`
+(`run_curriculum`), sweeps `scripts/e1_simulated_students.py` (3 seeds, free). Headlines:
+- **Recovery:** corr(b̂, b) = 0.95, θ differences between versions within 0.13 logits (6 repos × 40 units,
+  ≈ 7,000 unit observations).
+- **Calibration, unbuilt variants:** log loss 0.353 vs oracle 0.343, logistic-on-n 0.450, empirical 0.490, Beta
+  0.693; ECE 0.021; zero-variance groups anticipated 82% of the time (baselines ≤ 63%).
+- **Held-out repo:** ECE 0.032 from the feature prior alone and 0.053 after 16 observations (E2's ≤ 0.1
+  criterion met on simulation); 16 observations on 4 tasks barely move the repo offset, 64 clearly help.
+- **Sensitivity:** `τ` is the only hyperparameter that matters; the old default 0.05 pinned the ability chain
+  (θ off by 0.8–1.2 logits for a learning student), so the default is now **`τ = 1.0` per 1k steps**. Quadrature
+  nodes 4–32 are indistinguishable, so the default is now **8**. Calibration stays at ECE ≤ 0.02 (unbuilt) under
+  2PL discriminations, pairwise interactions, a non-linear feature effect, other load shapes, several skills and
+  per-repo abilities; strong interactions cost the most.
+- **Stub teacher vs uniform** (equal budget, 3,840 rollouts): zero-variance groups 10% vs 48% (hard pool 15% vs
+  71%); the simulated student gains 1.77 vs 1.41 logits.
+
 ### E2 — Predicting unbuilt variants (≈ $20–40)
 On 2–3 repos: run a designed set of variants (random unit subsets, n from 1 to ~12, with knob variations) with 2 cheap
 profiles, 4 rollouts each. Fit on a subset of units/variants; predict held-out variants and held-out repos. Metrics:

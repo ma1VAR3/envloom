@@ -44,7 +44,8 @@ For rule `all` (bugfix binary):
 ```
 P(pass | v, s) = P(no regression | v, s) · ∫ Π_{u∈U_s} σ(θ_v − b_u + β·φ − λ g(n_s) + c_t + η) · N(η; 0, σ_η²) dη
 ```
-The integral is computed with Gauss–Hermite quadrature (16 nodes [DEFAULT]). Regressions:
+The integral is computed with Gauss–Hermite quadrature (8 nodes [DEFAULT]; 16 before E1, which found no
+difference between 4 and 32 nodes, [E1 §7](spikes/E1-simulated-students.md)). Regressions:
 `logit P(no regression) = γ_0 + γ_v·θ_v − γ_n·g(n_s) + γ_d·decoys` (small logistic sub-model).
 For rule `fraction`: expected reward = mean of marginals; full distribution = mixture over η of Poisson-binomials.
 For `opaque`: single unit with `b_task`.
@@ -62,8 +63,12 @@ b_u           ~ N(w_f · x_u + ρ_{repo(u)}, σ_b²)  # x_u = unit features (05 
 ρ_repo        ~ N(0, σ_ρ²)
 w_f, β_f, λ_f, γ ~ weak Gaussian priors
 ```
-Defaults: `s_0 = 1.5, τ = 0.05 per 1k steps (tunable), σ_b = 1.0, σ_ρ = 0.7, σ_c = 0.3, σ_η = 1.0`. Hyperparameters
+Defaults: `s_0 = 1.5, τ = 1.0 per 1k steps (tunable), σ_b = 1.0, σ_ρ = 0.7, σ_c = 0.3, σ_η = 1.0`. Hyperparameters
 are fixed in v1 and checked by sensitivity analysis on simulated and real data; type-II ML estimation is [LATER].
+`τ` was 0.05 until E1 ([spike](spikes/E1-simulated-students.md)), which showed that it pins every version's ability
+to the first one's once versions are more than a few steps apart; `τ = 1.0` is near-optimal for drifts of 0–6
+logits per 1k steps and version spacings of 1–100 steps, and a too-large `τ` costs far less than a too-small one
+(it only decouples versions). The other defaults sit in E1's flat region.
 
 Versions from **unrelated** models (offline profiles, e.g. Haiku vs Qwen) are separate chains with the population
 prior; versions within one training run form a random-walk chain. A user MAY declare `parent_version` links
@@ -181,6 +186,21 @@ encoded per unit only (no pool-wide standardization, so adding units never chang
 0/1, numbers as-is, strings with declared `knob_levels` → level index, other strings → one-hot with an
 unconstrained effect.
 
+**Workspace wiring.** `Workspace.difficulty_model(seed=, reward_modes=, compositions=, use_global_prior=,
+publish_events=)` returns an `IrtModel` with the workspace's `difficulty:` config and a `WorkspaceUnitInfo`
+(`envloom.workspace.difficulty`): unit records from the catalog, features from `Family.unit_features`, and
+`FamilyMeta` from the registered plugin: `composition(reward_mode).name` for the family's default reward mode
+(the plugin's first, unless `reward_modes` overrides it), `knob_directions()`, and the level order of every
+string knob read from the `Literal` annotation of `knob_schema()` ([04 §5](04-family-interface.md#5-knobs)).
+Rule mapping: `all`, `fraction`, `opaque` map to themselves; the thresholded rules `threshold_fraction`
+(testwrite's binary reward) and `k_of_n` map to `fraction` (unit-level learning is exact; only `reward_mean`/
+`reward_var` describe the solved fraction rather than the threshold event); any other rule maps to `opaque`
+with a warning (learned as one item, predicted through the Beta blend), unless `compositions` names a rule.
+The global prior is loaded from the workspace's storage when present; `Workspace.save_difficulty_prior(model)`
+writes it back. Every online update that learned something and every refit calls `IrtModel(on_report=…)`; the
+workspace publishes it as a `model_updated` event (`kind` `online`/`refit`; metrics: the `FitReport` metrics
+plus `n_observations` and `duration_s`).
+
 **Priors on population parameters** (sds in `_refit.py`): `w ~ N(w_global, 1)`; signed knob effects
 `±softplus(a)`, `a ~ N(−1, 1)` (≈ 0.31 logits per knob unit), unknown-direction effects `~ N(0, 1)`; `λ =
 softplus(l)`, `l ~ N(−1, 1)`; regression `γ_0 ~ N(4, 2²)` (P(no regression) ≈ 0.98 before data),
@@ -225,12 +245,14 @@ by-group calibration), `envloom.difficulty.baselines` (per-task empirical rate, 
 and `envloom.difficulty.replay.run_replay` (time split: train events → refit → score test events; optional
 prequential mode) implement §6 for E1/E2.
 
-**Measured scale** (laptop CPU, 16 nodes, `tests/difficulty/test_slow.py`, 2026-12-10): 10⁵ units and 10⁶ unit
+**Measured scale** (laptop CPU, 16 nodes before the E1 change to 8, `tests/difficulty/test_slow.py`, 2026-12-10): 10⁵ units and 10⁶ unit
 observations: cold refit ≈ 32 s (73 iterations), warm refit ≈ 2.4 s; `observe` of 256 rollouts ≈ 40 ms; `predict`
 ≈ 0.35 ms. At the 10⁷ target (2·10⁶ stored rollouts, run once with a
 scratch script, part of the time concurrent with the test suite): cold refit from priors ≈ 236 s (69 iterations),
 warm refit ≈ 18 s (1 iteration). Periodic refits are warm, so they meet the 60 s target; a cold refit at that
-scale does not (open: float32 kernel, fewer refit nodes, or a probability-space product for binary outcomes).
+scale does not. With the E1 default of 8 nodes ([E1 §7](spikes/E1-simulated-students.md)) refits take about half
+as long (10⁶: cold 12.8 s, warm 1.2 s; 10⁷: cold ≈ 126 s, warm 9.6 s); still open: float32 kernels, a coarse-to-fine
+refit, or a probability-space product for binary outcomes.
 
 ## 9. Later [LATER]
 

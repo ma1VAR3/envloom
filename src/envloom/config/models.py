@@ -230,7 +230,7 @@ class DifficultyPriors(Record):
     """Prior scales of the IRT model (``docs/06`` §2.3)."""
 
     theta0_sd: float = Field(default=1.5, gt=0)
-    tau_per_1k_steps: float = Field(default=0.05, ge=0)
+    tau_per_1k_steps: float = Field(default=1.0, ge=0)  # E1: docs/spikes/E1-simulated-students.md
     b_sd: float = Field(default=1.0, gt=0)
     repo_sd: float = Field(default=0.7, gt=0)
     task_sd: float = Field(default=0.3, ge=0)
@@ -249,7 +249,7 @@ class DifficultyConfig(Record):
     model: Literal["irt_v1"] = "irt_v1"
     load_fn: Literal["log", "linear", "none"] = "log"
     priors: DifficultyPriors = Field(default_factory=DifficultyPriors)
-    quadrature_nodes: int = Field(default=16, ge=1)
+    quadrature_nodes: int = Field(default=8, ge=1)  # E1: 8 nodes match 16, half the refit time
     refit_every_unit_obs: int = Field(default=2000, ge=1)
     max_ece: Probability = 0.10
     beta_fallback: BetaFallbackConfig = Field(default_factory=BetaFallbackConfig)

@@ -128,6 +128,16 @@ All notable user-visible changes are documented here. The format follows
   `Workspace.init/open(..., credentials=...)` without storing them; `SqlCatalog(password=...,
   db_schema=..., table_prefix=...)`.
 - Spec for the later difficulty-prior export file, keyed by base model and harness (docs/06 §5.1).
+- `Workspace.difficulty_model()`: an `IrtModel` wired to the workspace (`WorkspaceUnitInfo`: unit
+  features via `Family.unit_features`, composition rule, knob directions and `Literal` knob level order
+  via the family registry), starting from `difficulty/global_prior.json` when present;
+  `Workspace.save_difficulty_prior()` / `load_difficulty_prior()`; `model_updated` events for online
+  updates and refits (`IrtModel(on_report=...)`).
+- `envloom.sim.experiments` (E1 runner: recovery, calibration on unbuilt variants and a held-out repo,
+  prequential tracking of a learning student, all against baselines and ground truth) and
+  `scripts/e1_simulated_students.py` (sweeps); results in `docs/spikes/E1-simulated-students.md`.
+- `envloom.sim.curriculum.run_curriculum`: a stub teacher loop (one Thompson draw per proposal, band
+  selection with nearest-to-band fallback) and the uniform baseline, on a synthetic workspace.
 
 ### Changed
 - Catalog URLs with a password are refused in configuration (it is stored in `envloom.yaml`); pass
@@ -148,7 +158,14 @@ All notable user-visible changes are documented here. The format follows
 - Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
   the direct Anthropic provider remains available.
 
+- Default `difficulty.priors.tau_per_1k_steps` is 1.0 (was 0.05, which pinned every policy version's
+  ability to its first version's); chosen with E1 (docs/spikes/E1-simulated-students.md).
+- Default `difficulty.quadrature_nodes` is 8 (was 16): E1 found no difference between 4 and 32 nodes, and
+  refits and predictions take about half as long.
+
 ### Fixed
+- reconstruct declares `keep_tests_visible` as `harder_up` along its level order (`all → partial → none`);
+  it was `harder_down`, the wrong sign for the difficulty model's ordinal knob encoding.
 - Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
   hold a batch until its total timeout).
 - Copies of read-only working-set trees are writable.

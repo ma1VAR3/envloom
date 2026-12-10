@@ -132,8 +132,8 @@ families:                                   # full defaults: `envloom families c
 difficulty:                                 # 06
   model: irt_v1
   load_fn: log
-  priors: {theta0_sd: 1.5, tau_per_1k_steps: 0.05, b_sd: 1.0, repo_sd: 0.7, task_sd: 0.3, rollout_sd: 1.0}
-  quadrature_nodes: 16
+  priors: {theta0_sd: 1.5, tau_per_1k_steps: 1.0, b_sd: 1.0, repo_sd: 0.7, task_sd: 0.3, rollout_sd: 1.0}
+  quadrature_nodes: 8                       # E1: no loss vs 16, half the refit time
   refit_every_unit_obs: 2000
   max_ece: 0.10
   beta_fallback: {discount: 0.9}
