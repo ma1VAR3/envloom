@@ -122,6 +122,8 @@ All notable user-visible changes are documented here. The format follows
 - Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
   hold a batch until its total timeout).
 - Copies of read-only working-set trees are writable.
+- testwrite oracles only relocate killing tests that work from `output_dir`; units without such a
+  test are rejected at build time instead of producing invalid tasks.
 - testwrite and reconstruct verifiers enforce the per-test timeout without `pytest-timeout`, like
   the bugfix kit (looping agent code no longer holds the verifier until its total timeout).
 - The reconstruct verifier runs the onboarded suite files and continues past collection errors; one

@@ -57,6 +57,9 @@ toy-scale RL; repo-scale, calibrated, generated training tasks are the gap.
 - `units.json` / `reward.json` follow the common contract ([04 §3](04-family-interface.md)).
 - **Oracle solution:** the withheld original killing tests. They must score ≥ the threshold, otherwise the variant is
   rejected (it would mean the units aren't killable with the given scope). **Nop:** no tests, so reward 0.
+  **[DEFAULT]** The oracle copies only killing tests that survive relocation into `output_dir` (modules without
+  `__file__` or relative imports; `evidence.oracle_tests`); a unit with none is rejected at build time
+  (`oracle_not_relocatable`). All killing tests are still withheld from the agent.
 
 **Task layout [DEFAULT, Phase 1].** As for `reconstruct` ([19 §3](19-reconstruct-family.md#3-materialized-task)),
 tasks ship a thin overlay on the repository base image instead of a copy of the repository:

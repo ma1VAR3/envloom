@@ -1,6 +1,7 @@
 """Asset building for ``testwrite``: held-out mutants killed by at least one existing test."""
 
 import importlib
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
@@ -47,6 +48,19 @@ def default_generator() -> MutantGenerator:
         ) from exc
     generator: MutantGenerator = module.LibcstMutantGenerator()
     return generator
+
+
+_LOCATION_DEPENDENT = re.compile(r"__file__|^\s*from\s+\.", re.M)
+
+
+def _relocatable(tree: Tree, nodeid: str) -> bool:
+    """Whether a test still works when moved into the agent's output directory.
+
+    The oracle solution copies killing tests into ``output_dir``; modules that locate data
+    through ``__file__`` or use relative imports break when moved (found on tomlkit).
+    """
+    entry = tree.get(nodeid.split("::", 1)[0])
+    return entry is not None and not _LOCATION_DEPENDENT.search(entry[0].decode("utf-8", "replace"))
 
 
 def _scope_part(path: str) -> str:
@@ -267,6 +281,8 @@ def _validate(
                 rejection = "survived"
             elif levels[m.file] is None:
                 rejection = "rewrite_invalid"
+            elif not [t for t in killing if _relocatable(tree, t)]:
+                rejection = "oracle_not_relocatable"
         rec = idx.function(m.file, m.qualname)
         visible = [t for t in killing if t not in idx.tests_hidden]
         hidden = [t for t in killing if t in idx.tests_hidden]
@@ -290,6 +306,7 @@ def _validate(
                     "mutant": m.model_dump(mode="json"),
                     "op": m.operator,
                     "killing_tests": {"visible": visible, "hidden": hidden},
+                    "oracle_tests": [t for t in killing if _relocatable(tree, t)],
                     "covering_tests": len(c.covering),
                     "rewrite_level": levels[m.file],
                 },

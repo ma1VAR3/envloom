@@ -190,9 +190,15 @@ def _drop_empty_test_files(tree: Tree, idx: RepoIndices, withheld: set[str]) -> 
     return {rel: v for rel, v in tree.items() if not (rel in by_file and by_file[rel] <= withheld)}
 
 
+def _oracle_tests(unit: Unit) -> list[str]:
+    """Killing tests the oracle may relocate (all killing tests for older units)."""
+    tests = unit.evidence.get("oracle_tests")
+    return [str(t) for t in tests] if isinstance(tests, list) else killing_tests(unit)
+
+
 def _oracle_files(units: Sequence[Unit], pristine: Tree, output_dir: str) -> dict[str, bytes]:
     by_file: dict[str, set[tuple[str, ...]]] = defaultdict(set)
-    for nid in {t for u in units for t in killing_tests(u)}:
+    for nid in {t for u in units for t in _oracle_tests(u)}:
         by_file[node_file(nid)].add(node_function(nid))
     out = {}
     for file, funcs in sorted(by_file.items()):

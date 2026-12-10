@@ -360,3 +360,17 @@ def test_composition_neighbors_describe(family: TestwriteFamily, make_spec: Make
     assert {"visibility:white_box->black_box", "scope:function->module", "hint_level:1->0"} <= moves
     assert any(m.startswith("drop:") for m in moves)
     assert "scope=function" in family.describe(spec)
+
+
+def test_oracle_only_uses_relocatable_killing_tests() -> None:
+    from envloom.families.testwrite.assets import _relocatable
+
+    tree = {
+        "tests/test_plain.py": (b"def test_a():\n    assert 1\n", False),
+        "tests/test_data.py": (b"from pathlib import Path\nD = Path(__file__).parent\n", False),
+        "tests/test_rel.py": (b"from .util import helper\n", False),
+    }
+    assert _relocatable(tree, "tests/test_plain.py::test_a")
+    assert not _relocatable(tree, "tests/test_data.py::test_b")
+    assert not _relocatable(tree, "tests/test_rel.py::test_c")
+    assert not _relocatable(tree, "tests/missing.py::test_d")
