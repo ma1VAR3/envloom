@@ -230,8 +230,8 @@ eligibility as data (`Workspace.eligibility`, `envloom repos show`); family conf
 
 | ID | Requirement | Phase |
 |---|---|---|
-| E-01 | `envloom.sim` is public and documented: seeded simulated students with a configurable learning curve take task handles or variant specs and return `RolloutResult`s with per-unit outcomes. | 2 |
-| E-02 | A ready workspace without Docker or onboarding: a synthetic asset pool (units with features, stub tasks) that sessions, the difficulty model and the teacher run on. | 2 |
+| E-01 | `envloom.sim` is public and documented: seeded simulated students with a configurable learning curve take task handles or variant specs and return `RolloutResult`s with per-unit outcomes. API: [13 §E1](13-evaluation-plan.md#sim). | 2 |
+| E-02 | A ready workspace without Docker or onboarding: a synthetic asset pool (units with features, stub tasks) that sessions, the difficulty model and the teacher run on. `envloom.sim.create_synthetic_workspace` ([13 §E1](13-evaluation-plan.md#sim)). | 2 |
 | E-03 | Per-workspace scoping: storage under a prefix and catalog under a schema/table prefix per workspace; credentials passed per workspace, never process-wide; a test runs two workspaces in one process (D-34). **Done** (§2.5): location = key prefix, `backends.catalog.table_prefix` / `db_schema`, `WorkspaceCredentials`; `tests/workspace/test_scoping.py` runs two workspaces concurrently on one store and one database (local + SQLite, in-memory object store + SQLite, and S3-compatible + PostgreSQL under `docker`). | 2 |
 | E-04 | The workspace-level difficulty prior never crosses workspaces unless explicitly imported. A later prior export/import file is keyed by base model and harness and holds no per-repo or per-unit data. **Done** for scoping: the prior is the storage key `difficulty/global_prior.json`, inside the workspace prefix (tested). Export file format specified in [06 §5.1](06-difficulty-model.md#prior-export); export/import itself is [LATER]. | 2 (export: later) |
 | E-05 | Sessions resume after the owning process dies, from storage only (latest snapshot + event-log tail). | 3 |
