@@ -136,6 +136,8 @@ def run_test_batch(
             "pythonpath": list(pythonpath),
             "per_test_timeout_s": per_test_timeout_s,
             "total_timeout_s": total_timeout_s,
+            # Build runs: a hanging test rejects the candidate, so stop at the first one.
+            "stop_on_timeout": True,
             "runs": [
                 {
                     "id": r.run_id,

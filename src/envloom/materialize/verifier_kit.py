@@ -150,9 +150,12 @@ import pytest
 
 LIMIT = float(sys.argv[1])
 sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[2])]
+STOP = sys.argv[3] == "stop"
+FIRED = []
 
 
 def _alarm(signum, frame):
+    FIRED.append(True)
     raise TimeoutError(f"per-test timeout of {LIMIT:g}s exceeded")
 
 
@@ -178,9 +181,12 @@ class _Timeout:
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_teardown(self, item):
         yield from _timed()
+        if STOP and FIRED:
+            item.session.shouldstop = "per-test timeout"
 
 
-sys.exit(pytest.main(sys.argv[3:], plugins=[_Timeout()] if LIMIT > 0 else []))
+code = pytest.main(sys.argv[4:], plugins=[_Timeout()] if LIMIT > 0 else [])
+sys.exit(124 if STOP and FIRED else code)
 """
 
 
@@ -192,6 +198,7 @@ def run_pytest(
     per_test_timeout_s: float | None = 60.0,
     total_timeout_s: float = 1200.0,
     select_files: bool = False,
+    stop_on_timeout: bool = False,
 ) -> dict[str, Any]:
     """Run ``tests`` (pytest node IDs relative to ``root``) and report per-test outcomes.
 
@@ -215,13 +222,19 @@ def run_pytest(
     tmp = Path(tempfile.mkdtemp(prefix="envloom-junit-"))
     xml = tmp / "junit.xml"
     paths = json.dumps([str((root / p).resolve()) for p in pythonpath])
+    # ``stop_on_timeout`` (build time) always uses the built-in plugin: the first hanging test
+    # ends the session with exit code 124, reported as status ``timeout`` (the run is rejected
+    # anyway, so running the remaining covering tests into the limit only wastes time).
     builtin_timeout = (
-        bool(per_test_timeout_s) and not _has_pytest_timeout() and hasattr(signal, "SIGALRM")
+        bool(per_test_timeout_s)
+        and (stop_on_timeout or not _has_pytest_timeout())
+        and hasattr(signal, "SIGALRM")
     )
     limit = str(max(1.0, float(per_test_timeout_s or 0))) if builtin_timeout else "0"
     # The bootstrap puts ``pythonpath`` on sys.path itself: ``-o pythonpath=`` crashes pytest < 8
     # when the repository has no pytest ini section (AssertionError on ``inipath``).
-    launcher = ["-c", _PYTEST_BOOT, limit, paths]
+    stop = "stop" if stop_on_timeout and builtin_timeout else "go"
+    launcher = ["-c", _PYTEST_BOOT, limit, paths, stop]
     args = [
         sys.executable,
         "-I",
@@ -245,7 +258,10 @@ def run_pytest(
     if not any(root.rglob("conftest.py")):
         args.append("--noconftest")
     if per_test_timeout_s and _has_pytest_timeout():
-        args += ["--timeout", str(max(1, int(per_test_timeout_s)))]
+        if builtin_timeout:
+            args += ["-p", "no:timeout"]  # the built-in plugin enforces the limit instead
+        else:
+            args += ["--timeout", str(max(1, int(per_test_timeout_s)))]
     selected = sorted(set(tests))
     if select_files or len(selected) > 300:
         selected = sorted({t.split("::", 1)[0] for t in selected})
@@ -264,6 +280,8 @@ def run_pytest(
         )
         exit_code = proc.returncode
         tail = (proc.stdout + proc.stderr)[-_TAIL:]
+        if stop_on_timeout and exit_code == 124:
+            status = "timeout"
     except subprocess.TimeoutExpired as exc:
         status = "timeout"
         out = exc.stdout or ""
@@ -526,6 +544,7 @@ def run_batch(job: dict[str, Any], root: Path) -> dict[str, Any]:
                 pythonpath=list(job.get("pythonpath", ["."])),
                 per_test_timeout_s=job.get("per_test_timeout_s", 60.0),
                 total_timeout_s=float(job.get("total_timeout_s", 600.0)),
+                stop_on_timeout=bool(job.get("stop_on_timeout", False)),
             )
         finally:
             for path, original in saved.items():

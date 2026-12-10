@@ -75,6 +75,23 @@ def test_run_pytest_times_out_looping_tests(
     assert out["outcomes"] == {ids[0]: "failed", ids[1]: "passed"}
 
 
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="per-test timeout needs SIGALRM")
+def test_run_pytest_stops_at_first_timeout_at_build_time(tmp_path: Path) -> None:
+    # Build runs reject a hanging candidate anyway: the session ends at the first timeout, even
+    # when pytest-timeout is installed, instead of running every covering test into the limit.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    loops = "".join(f"def test_loop{i}():\n    while True:\n        pass\n\n\n" for i in range(5))
+    (repo / "tests/test_loop.py").write_text(loops)
+    ids = [f"tests/test_loop.py::test_loop{i}" for i in range(5)]
+    start = time.monotonic()
+    out = kit.run_pytest(
+        repo, ids, pythonpath=["."], per_test_timeout_s=1, total_timeout_s=60, stop_on_timeout=True
+    )
+    assert time.monotonic() - start < 4
+    assert out["status"] == "timeout"
+
+
 def test_run_batch_restores_overlays(tmp_path: Path) -> None:
     repo = shutil.copytree(MINILIB, tmp_path / "repo")
     before = (repo / "src/minilib/mathutil.py").read_text()
