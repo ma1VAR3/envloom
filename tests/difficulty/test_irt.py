@@ -10,7 +10,7 @@ from pydantic import JsonValue
 from envloom.difficulty import DifficultyModel, IrtModel, PosteriorSample, Prediction
 from envloom.difficulty.info import FamilyMeta, StaticUnitInfo
 from envloom.difficulty.metrics import expected_calibration_error, log_loss
-from envloom.errors import NotFoundError
+from envloom.errors import ConfigError, NotFoundError
 from envloom.schemas.rollout import RolloutResult, RolloutUnit
 from envloom.schemas.variant import VariantSpec
 from tests.difficulty._truth import (
@@ -358,3 +358,8 @@ def test_misfit_guard_blends_beta_fallback() -> None:
     assert pred.source == "blend"
     model.refit()
     assert model.miscalibrated_groups() == []
+
+
+def test_skill_groups_are_rejected() -> None:
+    with pytest.raises(ConfigError, match="skill_groups"):
+        IrtModel(config(skill_groups=["family"]))

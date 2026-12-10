@@ -62,7 +62,7 @@ from envloom.difficulty.info import (
 )
 from envloom.difficulty.outcomes import pass_outcome
 from envloom.difficulty.prior import FamilyPrior, GlobalPrior, KnobPrior
-from envloom.errors import NotFoundError
+from envloom.errors import ConfigError, NotFoundError
 from envloom.families.base import KnobDirection
 from envloom.schemas.rollout import RolloutResult
 from envloom.schemas.variant import VariantSpec
@@ -360,6 +360,11 @@ class IrtModel:
             auto_refit: Refit every ``refit_every_unit_obs`` observations and on ``advance``.
         """
         self.config = config or DifficultyConfig()
+        if self.config.skill_groups:
+            raise ConfigError(
+                "difficulty.skill_groups (multi-skill ability offsets) is not implemented yet; "
+                "leave it empty"
+            )
         self._pri = self.config.priors
         self._info: UnitInfo = unit_info or StaticUnitInfo()
         self._global = global_prior
