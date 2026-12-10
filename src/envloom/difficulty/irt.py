@@ -145,6 +145,7 @@ class _Snapshot:
         self.k_raw, self.k_reg = take(model._k_raw.a), take(model._k_reg.a)
         self.lam_raw, self.g0 = take(model._lam_raw.a), take(model._g0.a)
         self.gv, self.gn = take(model._gv.a), take(model._gn.a)
+        self.t_nobs = model._t_nobs.a.copy() if copy else model._t_nobs.a
         self.current = model._current
         self.flagged = frozenset(model._guard.flagged_groups)
 
@@ -211,7 +212,7 @@ class _Snapshot:
 
     def task_of(self, spec: VariantSpec) -> tuple[float, float, bool]:
         idx = self.m._t_index.get(spec.variant_id, -1)
-        if 0 <= idx < len(self.c) and self.m._t_nobs.a[idx] > 0:
+        if 0 <= idx < len(self.c) and self.t_nobs[idx] > 0:
             return float(self.c[idx]), float(self.c_var[idx]), True
         return 0.0, self.m._pri.task_sd**2, False
 
