@@ -298,3 +298,20 @@ def test_verify_main_writes_reward_files(tmp_path: Path, monkeypatch: pytest.Mon
     units = json.loads((log / "units.json").read_text())
     assert units["infra_error_kind"] == "verifier_crash"
     assert kit.main(["bogus"]) == 2
+
+
+def test_run_pytest_runs_exactly_the_requested_tests(tmp_path: Path) -> None:
+    # Files can hold tests onboarding never ran (click: thousands of stress parametrizations);
+    # only the requested node IDs may execute.
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests/test_mix.py").write_text(
+        "import pytest\n\n\ndef test_a():\n    pass\n\n\n"
+        "@pytest.mark.parametrize('n', range(3))\ndef test_p(n):\n    pass\n\n\n"
+        "def test_hang():\n    while True:\n        pass\n"
+    )
+    ids = ["tests/test_mix.py::test_a", "tests/test_mix.py::test_p[1]"]
+    start = time.monotonic()
+    out = kit.run_pytest(repo, ids, pythonpath=["."], per_test_timeout_s=60, total_timeout_s=30)
+    assert time.monotonic() - start < 20
+    assert out["status"] == "ok" and out["outcomes"] == dict.fromkeys(ids, "passed")

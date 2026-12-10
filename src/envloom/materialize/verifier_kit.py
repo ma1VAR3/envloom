@@ -151,7 +151,19 @@ import pytest
 LIMIT = float(sys.argv[1])
 sys.path[:0] = [os.path.abspath(p) for p in json.loads(sys.argv[2])]
 STOP = sys.argv[3] == "stop"
+KEEP = set(json.loads(open(sys.argv[4], encoding="utf-8").read())) if sys.argv[4] != "-" else None
 FIRED = []
+
+
+class _Select:
+    # Run exactly the requested node IDs: pytest receives whole files (robust to import errors),
+    # and files can hold tests onboarding never ran (e.g. thousands of stress parametrizations).
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        dropped = [i for i in items if i.nodeid not in KEEP]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+            items[:] = [i for i in items if i.nodeid in KEEP]
 
 
 def _alarm(signum, frame):
@@ -185,7 +197,8 @@ class _Timeout:
             item.session.shouldstop = "per-test timeout"
 
 
-code = pytest.main(sys.argv[4:], plugins=[_Timeout()] if LIMIT > 0 else [])
+plugins = ([_Timeout()] if LIMIT > 0 else []) + ([_Select()] if KEEP is not None else [])
+code = pytest.main(sys.argv[5:], plugins=plugins)
 sys.exit(124 if STOP and FIRED else code)
 """
 
@@ -202,10 +215,10 @@ def run_pytest(
 ) -> dict[str, Any]:
     """Run ``tests`` (pytest node IDs relative to ``root``) and report per-test outcomes.
 
-    With ``select_files`` (always used by the verifier) pytest receives the test *files*: when
-    agent code breaks an import, selecting node IDs makes pytest exit with a usage error (4,
-    "found no collectors") instead of reporting collection errors, which would look like an
-    infrastructure failure.
+    pytest always receives the test *files* and a selection plugin keeps exactly ``tests``:
+    selecting node IDs on the command line makes pytest exit with a usage error (4, "found no
+    collectors") when agent code breaks an import, and running whole files would also run tests
+    onboarding never vetted. ``select_files`` is accepted for compatibility and has no effect.
 
     Runs pytest under ``python -I`` with no cache, cleared ``addopts``, the import roots (``-I``
     drops the working directory from ``sys.path``), ``--continue-on-collection-errors`` and junit
@@ -234,7 +247,9 @@ def run_pytest(
     # The bootstrap puts ``pythonpath`` on sys.path itself: ``-o pythonpath=`` crashes pytest < 8
     # when the repository has no pytest ini section (AssertionError on ``inipath``).
     stop = "stop" if stop_on_timeout and builtin_timeout else "go"
-    launcher = ["-c", _PYTEST_BOOT, limit, paths, stop]
+    keep = tmp / "selected.json"
+    keep.write_text(json.dumps(sorted(set(tests))), encoding="utf-8")
+    launcher = ["-c", _PYTEST_BOOT, limit, paths, stop, str(keep)]
     args = [
         sys.executable,
         "-I",
@@ -262,9 +277,9 @@ def run_pytest(
             args += ["-p", "no:timeout"]  # the built-in plugin enforces the limit instead
         else:
             args += ["--timeout", str(max(1, int(per_test_timeout_s)))]
-    selected = sorted(set(tests))
-    if select_files or len(selected) > 300:
-        selected = sorted({t.split("::", 1)[0] for t in selected})
+    # Files on the command line (short, and an import error stays a collection error instead of
+    # a usage error); the bootstrap's selection plugin keeps exactly ``tests``.
+    selected = sorted({t.split("::", 1)[0] for t in tests})
     env = {k: os.environ[k] for k in _SAFE_ENV if k in os.environ}
     start = time.monotonic()
     status, exit_code, tail = "ok", None, ""
