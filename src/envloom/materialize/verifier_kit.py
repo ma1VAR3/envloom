@@ -32,6 +32,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -140,6 +141,48 @@ def _has_pytest_timeout() -> bool:
     return importlib.util.find_spec("pytest_timeout") is not None
 
 
+# Starts pytest with a built-in per-test timeout plugin when pytest-timeout is not installed. A
+# looping test (e.g. a mutant that never terminates) then fails after the limit instead of
+# holding the whole batch until its total timeout. Uses SIGALRM, so it only applies on POSIX.
+_TIMEOUT_BOOT = """
+import signal, sys
+import pytest
+
+LIMIT = float(sys.argv[1])
+
+
+def _alarm(signum, frame):
+    raise TimeoutError(f"per-test timeout of {LIMIT:g}s exceeded")
+
+
+def _timed():
+    previous = signal.signal(signal.SIGALRM, _alarm)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class _Timeout:
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_setup(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_call(self, item):
+        yield from _timed()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_teardown(self, item):
+        yield from _timed()
+
+
+sys.exit(pytest.main(sys.argv[2:], plugins=[_Timeout()]))
+"""
+
+
 def run_pytest(
     root: Path,
     tests: list[str],
@@ -159,8 +202,8 @@ def run_pytest(
     Runs ``python -I -m pytest`` with no cache, cleared ``addopts``, ``-o pythonpath`` (``-I``
     drops the working directory from ``sys.path``), ``--continue-on-collection-errors`` and junit
     output; ``--noconftest`` when the tree has no ``conftest.py`` (agent conftests are stripped
-    before, so any remaining one is pristine). ``--timeout`` is passed when ``pytest-timeout`` is
-    installed.
+    before, so any remaining one is pristine). The per-test timeout uses ``pytest-timeout`` when it
+    is installed and a built-in SIGALRM plugin otherwise (POSIX only).
 
     Returns:
         ``{"status", "exit_code", "outcomes", "duration_s", "tail"}`` where ``status`` is ``ok``,
@@ -171,12 +214,19 @@ def run_pytest(
     tmp = Path(tempfile.mkdtemp(prefix="envloom-junit-"))
     xml = tmp / "junit.xml"
     paths = " ".join(shlex.quote(str((root / p).resolve())) for p in pythonpath)
+    builtin_timeout = (
+        bool(per_test_timeout_s) and not _has_pytest_timeout() and hasattr(signal, "SIGALRM")
+    )
+    launcher = (
+        ["-c", _TIMEOUT_BOOT, str(max(1.0, float(per_test_timeout_s or 0)))]
+        if builtin_timeout
+        else ["-m", "pytest"]
+    )
     args = [
         sys.executable,
         "-I",
         "-B",
-        "-m",
-        "pytest",
+        *launcher,
         "-q",
         "--no-header",
         "--tb=no",

@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+import signal
+import time
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,24 @@ def test_run_pytest_outcomes_and_import_failure(tmp_path: Path) -> None:
     # Selecting files keeps pytest's exit code ordinary (collection error), not a usage error.
     assert by_file["status"] == "ok" and by_file["exit_code"] in (1, 2)
     assert set(by_file["outcomes"].values()) == {"missing"}
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="per-test timeout needs SIGALRM")
+def test_run_pytest_times_out_looping_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kit, "_has_pytest_timeout", lambda: False)
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests/test_loop.py").write_text(
+        "def test_loop():\n    while True:\n        pass\n\n\ndef test_ok():\n    assert True\n"
+    )
+    ids = ["tests/test_loop.py::test_loop", "tests/test_loop.py::test_ok"]
+    start = time.monotonic()
+    out = kit.run_pytest(repo, ids, pythonpath=["."], per_test_timeout_s=1, total_timeout_s=60)
+    assert time.monotonic() - start < 30
+    assert out["status"] == "ok"
+    assert out["outcomes"] == {ids[0]: "failed", ids[1]: "passed"}
 
 
 def test_run_batch_restores_overlays(tmp_path: Path) -> None:
