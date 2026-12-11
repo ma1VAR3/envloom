@@ -8,6 +8,8 @@
 | build_llm | bugfix: naturalize (tier 1) | anthropic/claude-sonnet-5.5 | 200 units | $3.20 | $6.40 | 1 of units x 1-2 calls x 3000/1000 tokens in/out |
 | **total** | — | — | — | $6.30 | $34.57 | — |
 
+**Time:** 7.22-58.89 sandbox-hours; 7.22-58.89 hours wall-clock at the configured parallelism.
+
 ## Budgets
 
 - **llm.budget_usd** (build_llm): $3.39-$6.77 vs limit $10.00 → **UNDER budget**

@@ -7,6 +7,11 @@
 #   high = the S3 planning assumption: 50 steps with an average 30K-token prompt (~1.5M input tokens,
 #          ~25K output tokens), with no prompt caching.
 #   Replace both with measurements from realistic variants once Phase 1 calibration runs exist.
+# rollout_time: wall time per rollout when no measurements exist (E-14): steps of the token range
+#   x seconds per step, plus one verifier run; capped by the profile's timeout. Planning values.
+# materialize_time: sandbox time to materialize and gate one task (oracle, nop, determinism and
+#   family gates each run the task's tests). Planning values; measured times from calibration
+#   runs replace them (docs/11 §4.2).
 # build_llm: build-time (Tier 1/2) LLM calls per candidate unit, per family and role (docs/10 §2).
 #   Token counts per call are rough estimates (verify against the LLM cache's recorded usage).
 schema_version: 1
@@ -23,6 +28,9 @@ rollout_tokens:
       low: {steps: 12, input_tokens: 32000, output_tokens: 3700, cached_input_fraction: 0.0}
     anthropic/claude-haiku-5.5:
       low: {steps: 7, input_tokens: 22000, output_tokens: 2000, cached_input_fraction: 0.0}
+rollout_time: {seconds_per_step_low: 5, seconds_per_step_high: 20, verifier_s: 60}
+materialize_time:
+  default: {low_s: 30, high_s: 600}
 build_llm:
   bugfix:
     # Two grounding judges from different model families, only for hidden-only candidates.
