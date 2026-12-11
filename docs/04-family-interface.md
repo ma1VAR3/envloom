@@ -141,6 +141,9 @@ implementing `predict(qs, knobs) -> RewardDistribution` and its log-likelihood.
   and the declared direction refers to that order (e.g. reconstruct `keep_tests_visible: all → partial → none`
   is `harder_up`) [DEFAULT]. The workspace reads the order from the schema when it builds the difficulty model's
   family metadata ([06 §8](06-difficulty-model.md)).
+- Specs the teacher creates always spell out every knob of the schema, with defaults filled in; the teacher
+  matches existing tasks whose specs omit defaults through the same normalization, so both spellings are one
+  variant to it [DEFAULT] ([07 §10](07-teacher-sampler.md#implementation)).
 - Cross-family knobs [DEFAULT names]: `hint_level` (0..k, harder_down), `stated_count` (bool, harder_down when
   true), `decoys` (int, harder_up — confounder units that must **not** be changed).
 

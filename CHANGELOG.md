@@ -7,6 +7,18 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Teacher `envloom.teacher.BanditTeacher` (docs/07): Thompson-sampling scoring (`mixed_group` / `variance`,
+  soft band, novelty tiers with count decay and unit novelty, information bonus, cost), model-guided subset
+  search with knob moves and an optional beam, greedy diverse batch selection under caps (task reuse, repo
+  share, family share, explore floor), cold-start widening, holdout repos or module/unit holdout with few
+  repos, eval-only holdout probes and a gap-driven exploration multiplier, prefetch targets with ability-drift
+  lookahead, mid-session `update_settings`, exact JSON state round trip.
+- `envloom.teacher.resolve_family_mix`: family shares from the goal, `teacher.families_mix` and repo
+  eligibility (docs/17 §4).
+- Batched difficulty queries: `IrtModel.predict_many` and `IrtPosteriorSample.pass_probabilities`, which
+  also accept unhashed spec drafts.
+- `envloom.sim.SimTeacherContext`, `run_teacher_loop` and the `UniformTeacher` / `BandStubTeacher`
+  baselines: any teacher against simulated students without a workspace.
 - Difficulty model `irt_v1` (`envloom.difficulty.IrtModel`): unit-level IRT with one ability per policy
   version on a random-walk chain, hierarchical unit priors from features and repo offsets, sign-constrained
   knob effects, load term, task residual and rollout effect (Gauss–Hermite); composition rules `all`,

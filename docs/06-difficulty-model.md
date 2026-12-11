@@ -221,7 +221,11 @@ diagonal (the θ chain's prior couplings enter the diagonal only).
 **Predictions.** 256 posterior draws per `predict`, with common random numbers derived from the model seed
 (θ per version, `b_u` per unit), so predictions are deterministic and a superset is never predicted easier than
 its subset draw by draw (§4). An unobserved task's residual is integrated exactly together with η (variance
-`σ_η² + σ_c²`). The 90% interval is the 5–95% quantile range of the draws. `sample(rng)` draws one seed;
+`σ_η² + σ_c²`). The 90% interval is the 5–95% quantile range of the draws. `predict_many(specs)` and
+`IrtPosteriorSample.pass_probabilities(specs, version)` are the batched forms used by the teacher, vectorized over
+specs of equal family and size; they also accept unhashed drafts (any object with `variant_id`, `repo_id`,
+`family`, `unit_ids`, `knobs`; an unknown `variant_id` such as `""` is an unobserved task) and equal the per-spec
+queries up to rounding. `sample(rng)` draws one seed;
 every parameter's normal is derived from `(seed, parameter key)`, so a draw is order-independent and shared by
 all candidates; it snapshots the parameter means/variances.
 

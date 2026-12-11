@@ -12,6 +12,9 @@ onboarding or an agent, against known ground truth:
   specs or task records and returns :class:`~envloom.schemas.RolloutResult` records with per-unit
   outcomes; :meth:`~SimulatedStudent.true_theta` and :meth:`~SimulatedStudent.pass_probability` give
   the truth behind them.
+* :class:`SimTeacherContext` and :func:`run_teacher_loop` — any teacher (``docs/07``) against a
+  simulated student without a workspace, with :class:`UniformTeacher` and :class:`BandStubTeacher`
+  as baselines (:mod:`envloom.sim.teaching`).
 * :func:`create_synthetic_workspace` — an ordinary workspace populated with a world through the
   ``synthetic`` family plugin (:class:`SyntheticFamily`, registered as an entry point).
 
@@ -48,6 +51,15 @@ from envloom.sim.student import (
     TrainingCurve,
     VersionTruth,
 )
+from envloom.sim.teaching import (
+    BandStubTeacher,
+    SimTeacherContext,
+    TeacherLoopConfig,
+    TeacherLoopStats,
+    UniformTeacher,
+    run_teacher_loop,
+    sim_difficulty_model,
+)
 from envloom.sim.workspace import (
     create_synthetic_workspace,
     load_world,
@@ -72,6 +84,7 @@ __all__ = [
     "MAX_UNITS",
     "SYNTHETIC_FAMILY",
     "SYNTHETIC_FAMILY_VERSION",
+    "BandStubTeacher",
     "FixedCurve",
     "GroundTruth",
     "LearningCurve",
@@ -80,13 +93,17 @@ __all__ = [
     "RepoTruth",
     "ScheduledCurve",
     "SimTarget",
+    "SimTeacherContext",
     "SimWorld",
     "SimulatedStudent",
     "StudentConfig",
     "SyntheticConfig",
     "SyntheticFamily",
     "SyntheticKnobs",
+    "TeacherLoopConfig",
+    "TeacherLoopStats",
     "TrainingCurve",
+    "UniformTeacher",
     "UnitTruth",
     "VersionTruth",
     "WorldConfig",
@@ -95,6 +112,8 @@ __all__ = [
     "load_world",
     "materialize_synthetic",
     "render_stub_task",
+    "run_teacher_loop",
+    "sim_difficulty_model",
     "stub_task_id",
     "synthetic_config",
 ]
