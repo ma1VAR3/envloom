@@ -13,6 +13,7 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 from envloom.schemas._base import Probability, Record
 
 __all__ = [
+    "GOAL_HELP",
     "BackendRef",
     "BackendsConfig",
     "CalibrationConfig",
@@ -40,6 +41,16 @@ __all__ = [
 
 Goal = Literal["bug_fixing", "test_writing", "codebase_specialization", "general"]
 """User goal that drives the default family mix (``docs/17`` §4, D-32)."""
+
+#: Help text of every goal, for machine-readable descriptions (``envloom.introspect``, E-15).
+GOAL_HELP: dict[Goal, str] = {
+    "bug_fixing": "Better at finding and fixing bugs (mostly bug-fix tasks).",
+    "test_writing": "Better at writing strong tests (mostly test-writing tasks).",
+    "codebase_specialization": (
+        "A model that knows these codebases (mostly function reconstruction, plus tests and fixes)."
+    ),
+    "general": "Broad software-engineering skill (equal weights over enabled families).",
+}
 
 
 class ResourcesConfig(Record):
@@ -431,6 +442,7 @@ class EnvloomConfig(Record):
     backends: BackendsConfig = Field(default_factory=BackendsConfig)
     resources: ResourcesConfig = Field(default_factory=ResourcesConfig)
     goal: Goal = "general"
+    """What training should improve; derives the task-family mix (``docs/17`` §4)."""
     harbor: HarborConfig = Field(default_factory=HarborConfig)
     onboarding: OnboardingConfig = Field(default_factory=OnboardingConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)

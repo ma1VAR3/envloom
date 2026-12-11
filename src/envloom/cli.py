@@ -14,6 +14,7 @@ from envloom import __version__
 from envloom.config import load_config
 from envloom.errors import EnvloomError
 from envloom.families.registry import get_family, list_families
+from envloom.introspect import Description, describe
 from envloom.onboarding import list_curated
 from envloom.reports import (
     PlanKind,
@@ -412,6 +413,44 @@ def families_config(
             _echo_json(model().model_dump(mode="json"))
     except EnvloomError as exc:
         _fail(exc)
+
+
+@app.command("describe")
+def describe_cmd(
+    section: Annotated[
+        str | None,
+        typer.Argument(help="goals, families, knobs or config (default: everything)."),
+    ] = None,
+    family: Annotated[list[str] | None, typer.Option(help="Only this family (repeatable).")] = None,
+    schema: Annotated[
+        bool, typer.Option("--schema", help="Print the JSON Schema of the output instead.")
+    ] = False,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", "-w", help="Include a workspace's effective values."),
+    ] = None,
+) -> None:
+    """Machine-readable descriptions (title, help, type, range, default) as JSON (E-15)."""
+    if schema:
+        _echo_json(Description.model_json_schema())
+        return
+    try:
+        if workspace is not None:
+            with Workspace.open(workspace) as ws:
+                desc = describe(ws.config, families=family)
+        else:
+            desc = describe(families=family)
+    except EnvloomError as exc:
+        _fail(exc)
+    data = desc.model_dump(mode="json")
+    if section is None:
+        _echo_json(data)
+    elif section == "knobs":
+        _echo_json({f["name"]: f["knobs"] for f in data["families"]})
+    elif section in ("goals", "families", "config"):
+        _echo_json(data[section])
+    else:
+        _fail(EnvloomError(f"unknown section {section!r} (goals, families, knobs, config)"))
 
 
 # --- reports (docs/11 §5) --------------------------------------------------------------------
