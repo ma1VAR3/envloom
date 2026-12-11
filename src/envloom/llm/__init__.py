@@ -9,6 +9,12 @@ from envloom.llm.providers import (
     OpenAICompatibleProvider,
     ProviderReply,
 )
+from envloom.llm.rollout import (
+    PolicyModel,
+    PolicyReply,
+    ProviderPolicyModel,
+    build_policy_model,
+)
 
 __all__ = [
     "AnthropicProvider",
@@ -21,9 +27,13 @@ __all__ = [
     "LLMResponse",
     "LLMUsage",
     "OpenAICompatibleProvider",
+    "PolicyModel",
+    "PolicyReply",
+    "ProviderPolicyModel",
     "ProviderReply",
     "RolePolicy",
     "RoleRule",
     "Tier",
+    "build_policy_model",
     "cache_key",
 ]

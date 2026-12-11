@@ -39,6 +39,25 @@ All notable user-visible changes are documented here. The format follows
   convention `trajectories/<owner_id>/<rollout_id>.json` (`envloom.session.trajectory_key`).
 - Families can opt out of the common gates (`common_gates = False`); the `synthetic` family does, so
   `ws.materialize` works on synthetic workspaces with gates on.
+- Built-in rollout runner `envloom.runner.agent.AgentRunner` (default `runner.harness: builtin`): a small bash
+  agent that runs a materialized task on any `SandboxBackend` against an OpenAI-compatible endpoint (or the
+  Anthropic API), with the network off in the agent sandbox, the model called from the host, step/timeout/context
+  caps, a shared run budget, infra-error classification with one retry, per-rollout `llm_cost` events and the
+  verifier in a separate sandbox. `HarborRunner` stays available as `runner.harness: harbor` (E-13).
+- Trajectory format `envloom.schemas.Trajectory` (JSON Schema `schemas/trajectory.schema.json`) stored at
+  `trajectories/<owner_id>/<rollout_id>.json` and referenced by `RolloutResult.trajectory_ref` (E-11).
+- Offline calibration `ws.calibrate(profile, ...) -> JobHandle` and `envloom calibrate`: designed anchors (or a
+  pluggable `CalibrationDesign`), budget-checked waves, results and trajectories recorded, the profile's ability
+  fitted on a separate offline chain and stored under `calibrations/<run_id>/`; `ws.calibrated_ability()`,
+  `ws.calibrations()`, `envloom calibrations`. Resumable by run ID.
+- `ws.run_task(task_id, profile | "oracle" | "nop")` and `envloom tasks run` for spot-check rollouts.
+- Cost and time estimates of planned operations: `ws.estimate_cost(plan=calibrate|generate|session|assets)`
+  and `envloom cost estimate --plan ... -w ws`, with sandbox and wall-clock hours, refined by measured rollouts
+  and materialization times (E-14).
+- `envloom.introspect.describe()` and `envloom describe`: goals, families, knobs and config keys with title,
+  help, type, range, default and JSON Schema, derived from the pydantic models (E-15).
+- Config sections `runner` and `calibration`; `WorkspaceCredentials.inference_api_keys`;
+  `envloom.llm.build_policy_model` for (uncached, untiered) calls of the model under evaluation.
 - Difficulty model `irt_v1` (`envloom.difficulty.IrtModel`): unit-level IRT with one ability per policy
   version on a random-walk chain, hierarchical unit priors from features and repo offsets, sign-constrained
   knob effects, load term, task residual and rollout effect (Gauss–Hermite); composition rules `all`,

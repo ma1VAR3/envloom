@@ -13,8 +13,10 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 from envloom.schemas._base import Probability, Record
 
 __all__ = [
+    "GOAL_HELP",
     "BackendRef",
     "BackendsConfig",
+    "CalibrationConfig",
     "CatalogBackendConfig",
     "DifficultyConfig",
     "EnvloomConfig",
@@ -31,6 +33,7 @@ __all__ = [
     "OnboardingThresholds",
     "ResourcesConfig",
     "ReviewConfig",
+    "RunnerConfig",
     "SessionBudgets",
     "SessionConfig",
     "TeacherConfig",
@@ -39,6 +42,16 @@ __all__ = [
 
 Goal = Literal["bug_fixing", "test_writing", "codebase_specialization", "general"]
 """User goal that drives the default family mix (``docs/17`` §4, D-32)."""
+
+#: Help text of every goal, for machine-readable descriptions (``envloom.introspect``, E-15).
+GOAL_HELP: dict[Goal, str] = {
+    "bug_fixing": "Better at finding and fixing bugs (mostly bug-fix tasks).",
+    "test_writing": "Better at writing strong tests (mostly test-writing tasks).",
+    "codebase_specialization": (
+        "A model that knows these codebases (mostly function reconstruction, plus tests and fixes)."
+    ),
+    "general": "Broad software-engineering skill (equal weights over enabled families).",
+}
 
 
 class ResourcesConfig(Record):
@@ -382,6 +395,42 @@ class LoggingConfig(Record):
     mlflow: SinkConfig = Field(default_factory=SinkConfig)
 
 
+class RunnerConfig(Record):
+    """Rollout runner settings for offline calibration and batch generation (``docs/08`` §5)."""
+
+    harness: Literal["builtin", "harbor"] = "builtin"
+    """``builtin``: envloom's bash-tool agent on the workspace sandbox backend (any
+    ``SandboxBackend``); ``harbor``: Harbor's agents through the ``harbor run`` CLI (local Docker
+    or Harbor's cloud environments)."""
+    max_concurrency: int = Field(default=4, ge=1)
+    """Rollouts running at once (also bounded by ``resources.max_parallel_containers``)."""
+    max_steps: int = Field(default=50, ge=1)
+    """Step cap of the built-in agent when the profile sets no ``limits.max_steps``."""
+    command_timeout_s: float = Field(default=180.0, gt=0)
+    """Timeout of one agent command; the rollout's own timeout still applies."""
+    max_observation_chars: int = Field(default=10_000, ge=200)
+    """Command output shown to the model per step (head and tail kept, middle elided)."""
+    max_format_errors: int = Field(default=3, ge=1)
+    """Consecutive replies without exactly one command after which the agent stops."""
+    max_tokens_per_step: int = Field(default=4096, ge=1)
+    """``max_tokens`` of one model call (lowered near the profile's context limit)."""
+
+
+class CalibrationConfig(Record):
+    """Defaults of ``ws.calibrate`` / ``envloom calibrate`` (``docs/08`` §1, ``docs/13`` §2)."""
+
+    n_tasks: int = Field(default=24, ge=1)
+    """Tasks (variants) to run, spread over accepted repos and eligible families."""
+    rollouts_per_task: int = Field(default=4, ge=1)
+    """Rollouts per task; small groups keep calibration cheap (``docs/13`` §2)."""
+    sizes: list[int] = Field(default_factory=lambda: [1, 2, 4], min_length=1)
+    """Units per task, cycled over the anchors of each (repo, family) so difficulty is spread."""
+    families: list[str] | None = None
+    """Families to calibrate on; ``None``: every enabled family eligible for each repo."""
+    budget_usd: float | None = Field(default=None, ge=0.0)
+    """Budget of one calibration run; ``None`` means the caller must pass one."""
+
+
 class WorkspacePathConfig(Record):
     """Workspace location: a local path or a storage URL such as ``s3://bucket/prefix`` (D-25)."""
 
@@ -407,6 +456,7 @@ class EnvloomConfig(Record):
     backends: BackendsConfig = Field(default_factory=BackendsConfig)
     resources: ResourcesConfig = Field(default_factory=ResourcesConfig)
     goal: Goal = "general"
+    """What training should improve; derives the task-family mix (``docs/17`` §4)."""
     harbor: HarborConfig = Field(default_factory=HarborConfig)
     onboarding: OnboardingConfig = Field(default_factory=OnboardingConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
@@ -417,3 +467,5 @@ class EnvloomConfig(Record):
     review: ReviewConfig = Field(default_factory=ReviewConfig)
     export: ExportConfig = Field(default_factory=ExportConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    runner: RunnerConfig = Field(default_factory=RunnerConfig)
+    calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)

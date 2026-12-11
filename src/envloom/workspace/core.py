@@ -16,6 +16,12 @@ import yaml
 from pydantic import JsonValue, ValidationError
 
 from envloom import __version__
+from envloom.calibration import (
+    CalibrationDesign,
+    CalibrationResult,
+    latest_calibration,
+    list_calibrations,
+)
 from envloom.catalog.base import Catalog
 from envloom.catalog.sql import expand_catalog_url
 from envloom.config.loading import deep_merge, load_config
@@ -33,19 +39,22 @@ from envloom.llm.base import LLMClient
 from envloom.llm.client import CachedLLMClient
 from envloom.onboarding.pipeline import Visibility
 from envloom.plugins import build_catalog, build_executor, build_sandbox, build_sink, build_storage
-from envloom.runner.base import Runner
+from envloom.reports.cost import CostEstimate, PlanKind
+from envloom.runner.base import BuiltinAgent, Runner
+from envloom.runner.budget import RolloutBudget
 from envloom.sandbox.base import SandboxBackend
 from envloom.schemas._base import RewardMode
 from envloom.schemas.export import ExportSpec
 from envloom.schemas.profile import TargetProfile
 from envloom.schemas.repo import RepoStatus
+from envloom.schemas.rollout import RolloutResult
 from envloom.schemas.task import Task
 from envloom.schemas.variant import VariantSpec
 from envloom.seeding import derive_seed
 from envloom.storage.base import Storage
 from envloom.storage.cache import WorkingSetCache
 from envloom.storage.factory import is_local_location
-from envloom.workspace import ops
+from envloom.workspace import offline, ops
 from envloom.workspace.context import WorkspaceContext
 from envloom.workspace.credentials import WorkspaceCredentials
 from envloom.workspace.difficulty import WorkspaceUnitInfo, model_updated_publisher
@@ -116,6 +125,7 @@ class Workspace:
         executor: JobExecutor | None = None,
         llm: LLMClient | None = None,
         runner: Runner | None = None,
+        credentials: WorkspaceCredentials | None = None,
     ) -> None:
         self.location = location
         self.config = config.model_copy(
@@ -126,6 +136,8 @@ class Workspace:
         self.events = events
         self.local_cache = local_cache
         self.runner = runner
+        self.credentials = credentials
+        """Per-workspace secrets (never stored); the runner reads ``inference_api_keys``."""
         self._sandbox = sandbox
         self._executor = executor
         self._llm = llm
@@ -264,6 +276,7 @@ class Workspace:
             sandbox=sandbox,
             executor=executor,
             llm=llm,
+            credentials=credentials,
         )
 
     # --- lazily built backends ---
@@ -532,11 +545,128 @@ class Workspace:
 
         return replay_session(self, name, teacher=teacher, until_seq=until_seq)
 
+    # --- offline rollouts, calibration and estimates (envloom.workspace.offline) ---
+    def rollout_runner(self, *, budget_usd: float | None = None) -> Runner:
+        """The rollout runner: ``self.runner`` if one was set, else the configured one.
+
+        The built-in runner (``runner.harness: builtin``) runs on this workspace's sandbox
+        backend and stores trajectories here (``docs/08`` §5, E-13).
+        """
+        if self.runner is not None:
+            return self.runner
+        return offline.build_runner(self, budget=RolloutBudget(budget_usd))
+
+    def run_task(
+        self,
+        task_id: str,
+        agent: TargetProfile | BuiltinAgent,
+        *,
+        n: int = 1,
+        policy_version: str | None = None,
+        budget_usd: float | None = None,
+        force: bool = False,
+    ) -> list[RolloutResult]:
+        """Run ``n`` rollouts of a profile (or ``oracle``/``nop``) on one task, blocking.
+
+        Trajectories go to ``trajectories/adhoc/<rollout_id>.json``. See
+        :func:`envloom.workspace.offline.run_task`.
+        """
+        return offline.run_task(
+            self,
+            task_id,
+            agent,
+            n=n,
+            policy_version=policy_version,
+            budget_usd=budget_usd,
+            force=force,
+        )
+
     def calibrate(
-        self, profile: TargetProfile, *, preset: str | None = None, budget_usd: float
-    ) -> None:
-        """Run offline calibration rollouts against ``profile``."""
-        raise NotImplementedError("calibration lands in Phase 3")
+        self,
+        profile: TargetProfile,
+        *,
+        preset: str | None = None,
+        n_tasks: int | None = None,
+        rollouts_per_task: int | None = None,
+        budget_usd: float | None = None,
+        sizes: Sequence[int] | None = None,
+        families: Sequence[str] | None = None,
+        repo_ids: Sequence[str] | None = None,
+        design: CalibrationDesign | None = None,
+        run_id: str | None = None,
+        force: bool = False,
+    ) -> JobHandle:
+        """Calibrate ``profile`` offline as a job; its result is a ``CalibrationResult`` (JSON).
+
+        Runs ``rollouts_per_task`` rollouts on ``n_tasks`` designed variants (default design:
+        anchors spread over repos, families and ``sizes``; pass ``design`` to plug in a
+        teacher), records them in the catalog, fits the profile's ability on a separate
+        offline chain and stores it under ``calibrations/<run_id>/``
+        (:meth:`calibrated_ability`). Defaults come from the ``calibration`` config section.
+        Pass an existing ``run_id`` to resume a run.
+
+        Raises:
+            ConfigError: Without a budget (argument or ``calibration.budget_usd``).
+            BudgetExceededError: If the upper estimate exceeds the budget (or prices are
+                unknown) and ``force`` is false. During the run, a wave of tasks starts only
+                while the spend plus its upper estimate fits the budget.
+        """
+        return offline.start_calibration(
+            self,
+            profile,
+            preset=preset,
+            n_tasks=n_tasks,
+            rollouts_per_task=rollouts_per_task,
+            budget_usd=budget_usd,
+            sizes=sizes,
+            families=families,
+            repo_ids=repo_ids,
+            design=design,
+            runner=self.runner,
+            run_id=run_id,
+            force=force,
+        )
+
+    def calibrations(self, profile_id: str | None = None) -> list[CalibrationResult]:
+        """Finished calibration runs (optionally of one profile), oldest first."""
+        return list_calibrations(self.storage, profile_id)
+
+    def calibrated_ability(self, profile_id: str) -> CalibrationResult | None:
+        """The newest calibration of ``profile_id`` with an ability estimate (``docs/07`` §9).
+
+        Start a session chain from it with
+        ``model.advance(version, 0, new_chain=True, prior_mean=m, prior_sd=s)`` where
+        ``(m, s) = result.prior()``.
+        """
+        return latest_calibration(self.storage, profile_id)
+
+    def estimate_cost(
+        self,
+        plan: PlanKind = "calibrate",
+        *,
+        profile: TargetProfile | None = None,
+        n_tasks: int | None = None,
+        rollouts_per_task: int | None = None,
+        n_units: int = 0,
+        families: Sequence[str] | None = None,
+        budget_usd: float | None = None,
+    ) -> CostEstimate:
+        """Cost and time estimate of a planned operation (``docs/11`` §4, E-14).
+
+        ``plan`` is ``calibrate``, ``generate``, ``session`` or ``assets``; see
+        :func:`envloom.reports.estimate_plan`. Uses this workspace's config for defaults and
+        parallelism, and its measured rollouts and build times when there are enough.
+        """
+        return offline.estimate_workspace_cost(
+            self,
+            plan,
+            profile=profile,
+            n_tasks=n_tasks,
+            rollouts_per_task=rollouts_per_task,
+            n_units=n_units,
+            families=families,
+            budget_usd=budget_usd,
+        )
 
     def export(self, spec: ExportSpec) -> Path:
         """Export an immutable packet (``docs/08`` §6)."""
