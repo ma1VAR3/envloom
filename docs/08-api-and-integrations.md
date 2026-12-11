@@ -122,6 +122,10 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   `ref` (storage key `tasks/<task_id>`), `group_size`, `is_eval_only`, `metadata` (`variant_id`, `repo_id`,
   `family`, `unit_ids`, `policy_version`, `session_id`, `request_id`, `substituted_for` if substituted).
 - **`report(results)`**: the difficulty model learns first, then `Teacher.observe` sees the usable results.
+  Eval-only probe results go to the teacher (its overfitting detector compares them with feature-prior
+  predictions for held-out units) but, for now, not to the difficulty model
+  (`envloom.session.engine.LEARN_FROM_EVAL_ONLY = False` [DEFAULT]; this departs from
+  [06 §2.4](06-difficulty-model.md) and is settled when the real teacher is integrated).
   Rollouts with `infra_error` are counted but never learned from (D-18); a result is attributed to its own
   `policy_version`, however late it arrives (D-19); an already reported `rollout_id` is ignored and counted as
   a duplicate; an unknown task ID fails the whole call without recording anything. `trajectory_ref` must be
@@ -139,7 +143,13 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   interval; predicted (before learning) versus observed mean reward overall and for the current version;
   completed groups and the zero-variance share; coverage (repos used, units seen, repo and family shares);
   holdout probes and the train/holdout residual gap; prefetch pending/ready/failed; counters; budgets; log
-  position; lease.
+  position; lease; and `teacher`, the teacher's own `diagnostics()` (e.g. train/holdout ability and gap) if it
+  provides that optional method.
+- **Teacher hooks.** Besides the `Teacher` protocol the session calls two optional methods if present:
+  `drain_adjustments()` after every `propose`, `observe` and `advance` (each item, an
+  `ExplorationAdjustedPayload` or its dict, is logged as an `exploration_adjusted` event) and `diagnostics()`
+  for `status()`. Materialized held-out probe tasks appear in `TeacherContext.archive()` so the teacher can look
+  its probes up; the session never delivers them in training batches.
 - **Events.** Every session event carries `session_id` and the log's own `seq`, and is delivered to the
   workspace's sinks (`ws.subscribe`). `model_updated` events of a session's model are derived and go to the
   workspace bus only (workspace sequence numbers).

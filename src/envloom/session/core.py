@@ -53,6 +53,7 @@ from envloom.schemas.events import (
     BudgetExhaustedEvent,
     DeliveredTask,
     Event,
+    ExplorationAdjustedEvent,
     HoldoutProbeRequestedEvent,
     HoldoutProbeRequestedPayload,
     MaterializedEvent,
@@ -607,6 +608,8 @@ class OnlineSession:
         return event
 
     def _commit(self, *, snapshot: bool = False) -> None:
+        for adjustment in self.engine.take_adjustments():
+            self._emit(ExplorationAdjustedEvent, adjustment)
         events = self._log.commit()
         self._committed = self._log.next_seq
         for event in events:
@@ -1028,6 +1031,7 @@ class OnlineSession:
                 next_seq=self._log.next_seq,
                 last_snapshot_seq=engine.state.last_snapshot_seq,
                 lease=LeaseStatus(holder=self._lease.holder, expires_at=self._lease.expires_at),
+                teacher=engine.teacher_diagnostics(),
             )
 
     def snapshot(self) -> str:

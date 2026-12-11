@@ -33,7 +33,7 @@ from tests.session.conftest import (
     train_steps,
     ws_config,
 )
-from tests.session.teacher_stub import StubTeacher, stub_factory
+from tests.session.teacher_stub import StubTeacher, adjusting_factory, stub_factory
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schemas"
 
@@ -586,3 +586,47 @@ def test_e2e_simulated_student_trains_for_hundreds_of_rollouts(make_ws: WsFactor
         assert status.coverage.repos_used >= 2
     report = ws.replay_session("run", teacher=stub_factory)
     assert report.state_digest == sess.engine.state_digest()
+
+
+# --- integration hooks (coordinator contract) ----------------------------------------------------
+
+
+def test_eval_only_results_feed_the_teacher_but_not_the_model(make_ws: WsFactory) -> None:
+    ws = make_ws(world=WORLD_HOLDOUT)
+    holdout = ws.catalog.list_repos(status="accepted")[-1].repo_id
+    ws.set_holdout([holdout])
+    with open_stub(ws, config=SYNC) as sess:
+        student = student_for(ws)
+        train_steps(sess, ws, student, 3)
+        probes = sess.holdout_tasks()
+        assert probes
+        # Materialized probe tasks are visible to the teacher through the archive.
+        archived = {c.task_id for c in sess.engine.archive_candidates()}
+        assert {p.task_id for p in probes} <= archived
+        teacher = sess.engine.teacher
+        assert isinstance(teacher, StubTeacher)
+        n_obs, observed = sess.model.n_unit_observations, teacher.observed
+        results = student.run(
+            [ws.catalog.get_task(p.task_id) for p in probes], 2, is_eval_only=True
+        )
+        sess.report(results)
+        assert sess.model.n_unit_observations == n_obs
+        assert teacher.observed == observed + len(results)
+    ws.replay_session("run", teacher=stub_factory)
+
+
+def test_teacher_adjustments_are_logged_and_diagnostics_reach_status(make_ws: WsFactory) -> None:
+    ws = make_ws()
+    with ws.session("run", teacher=adjusting_factory, policy_version="sim-v0", config=SYNC) as sess:
+        train_steps(sess, ws, student_for(ws), 2)
+        status = sess.status()
+        assert status.teacher is not None and status.teacher["observed"] == 2 * 4 * 4
+        sid = sess.session_id
+    adjusted = [e for e in _events(ws, sid) if e.type == "exploration_adjusted"]
+    assert [e.payload.new_weights["novelty"] for e in adjusted] == [16.0, 32.0]
+    ws.replay_session("run", teacher=adjusting_factory)
+    with ws.session("run", teacher=adjusting_factory, config=SYNC) as sess:
+        train_steps(sess, ws, student_for(ws), 1)
+    assert len([e for e in _events(ws, sid) if e.type == "exploration_adjusted"]) == 3
+    with open_stub(ws, "plain", config=SYNC) as sess:
+        assert sess.status().teacher is None

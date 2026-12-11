@@ -7,7 +7,7 @@ JSON Schema is published as ``schemas/session_status.schema.json`` so dashboards
 
 from typing import Literal
 
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, JsonValue
 
 from envloom.schemas._base import Record, VersionedRecord
 
@@ -161,3 +161,5 @@ class SessionStatus(VersionedRecord):
     next_seq: int = Field(ge=0)
     last_snapshot_seq: int | None = None
     lease: LeaseStatus | None = None
+    teacher: dict[str, JsonValue] | None = None
+    """The teacher's own diagnostics (e.g. ``theta_train``, ``theta_holdout``, ``gap``), if any."""

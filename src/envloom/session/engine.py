@@ -11,6 +11,7 @@ Derived events (``budget_exhausted``, ``snapshot``, ``note``) are informational:
 changes nothing, because the event that caused them already did.
 """
 
+import json
 import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
@@ -30,6 +31,7 @@ from envloom.schemas.events import (
     BudgetExhaustedPayload,
     DeliveredTask,
     Event,
+    ExplorationAdjustedPayload,
     HoldoutProbeRequestedEvent,
     MaterializedEvent,
     MaterializeFailedEvent,
@@ -56,12 +58,31 @@ from envloom.seeding import make_rng, scope_path
 from envloom.session.context import ContextManifest, WorkspaceTeacherContext
 from envloom.teacher.base import Candidate, Proposal, ProposalRequest, Teacher, TeacherContext
 
-__all__ = ["ENGINE_STATE_FORMAT", "EngineState", "SessionEngine", "TeacherFactory"]
+__all__ = [
+    "ENGINE_STATE_FORMAT",
+    "LEARN_FROM_EVAL_ONLY",
+    "EngineState",
+    "SessionEngine",
+    "TeacherFactory",
+    "model_results",
+]
 
 _log = logging.getLogger(__name__)
 
 #: Builds the session's teacher from its context and initial settings.
 TeacherFactory = Callable[[TeacherContext, TeacherConfig], Teacher]
+
+#: Whether the difficulty model learns from eval-only (held-out probe) rollouts [DEFAULT: no].
+#: The teacher's overfitting detector compares probe outcomes with feature-prior predictions for
+#: held-out units, which learning from them would contaminate. This conflicts with ``docs/06``
+#: §2.4 and is settled at integration (TODO-integration); the teacher always sees them.
+LEARN_FROM_EVAL_ONLY = False
+
+
+def model_results(results: Sequence[RolloutResult]) -> list[RolloutResult]:
+    """The reported results the difficulty model learns from (see :data:`LEARN_FROM_EVAL_ONLY`)."""
+    return [r for r in results if LEARN_FROM_EVAL_ONLY or not r.is_eval_only]
+
 
 #: Format tag of :meth:`EngineState.to_json`.
 ENGINE_STATE_FORMAT = "envloom-session-state-1"
@@ -244,6 +265,7 @@ class SessionEngine:
         self.ctx = ws_context(self)
         self.teacher = teacher_factory(self.ctx, self._teacher_cfg)
         self._last_proposal: Proposal | None = None
+        self.adjustments: list[ExplorationAdjustedPayload] = []
 
     # ------------------------------------------------------------------ accessors
     @property
@@ -262,13 +284,15 @@ class SessionEngine:
         return "paused" if st.lifecycle == "paused" else "active"
 
     def archive_candidates(self) -> list[Candidate]:
-        """Archive tasks of training repos as ``reuse`` candidates, sorted by variant ID."""
-        out = []
-        for _, task_id in sorted(self.state.archive.items()):
-            spec = self.state.specs[task_id]
-            if spec.repo_id in self._training:
-                out.append(Candidate(spec=spec, kind="reuse", task_id=task_id))
-        return out
+        """Archive tasks as ``reuse`` candidates (specs as stored), sorted by variant ID.
+
+        Includes materialized held-out probe tasks, so the teacher can look its probes up; it
+        never proposes holdout repos for training, and deliveries skip them too.
+        """
+        return [
+            Candidate(spec=self.state.specs[task_id], kind="reuse", task_id=task_id)
+            for _, task_id in sorted(self.state.archive.items())
+        ]
 
     def ready_candidates(self) -> list[Candidate]:
         """Prefetched, undelivered tasks as ``new_variant`` candidates, sorted by variant ID."""
@@ -332,6 +356,9 @@ class SessionEngine:
         subs = self._substitutes(proposal)
         for cand in proposal.selected:
             task_id = self.task_of(cand)
+            # A held-out task (now visible in the archive) is never delivered for training.
+            if cand.spec.repo_id not in self._training:
+                task_id = None
             if task_id is not None and task_id not in used:
                 used.add(task_id)
                 out.append(
@@ -393,6 +420,7 @@ class SessionEngine:
             else:
                 self.model.advance(p.policy_version, p.train_steps_since_prev, p.parent_version)
             self.teacher.advance(p.policy_version, p.train_steps_since_prev, self.model)
+            self._drain_adjustments()
             if p.policy_version not in st.versions:
                 st.versions.append(p.policy_version)
             st.policy_version = p.policy_version
@@ -407,8 +435,11 @@ class SessionEngine:
             st.specs[m.task_id] = spec
             st.variant_task[m.variant_id] = m.task_id
             st.failed.discard(m.variant_id)
-            if spec.repo_id in self._training and m.variant_id not in st.archive:
-                st.ready[m.variant_id] = m.task_id
+            if spec.repo_id in self._training:
+                if m.variant_id not in st.archive:
+                    st.ready[m.variant_id] = m.task_id
+            else:  # held-out probe tasks: visible to the teacher through the archive
+                st.archive[m.variant_id] = m.task_id
             st.counters["materialized"] += 1
         elif isinstance(event, MaterializeFailedEvent):
             st.failed.add(event.payload.variant_id)
@@ -455,6 +486,7 @@ class SessionEngine:
                 pending.add(cand.spec.variant_id)
                 st.pending_probes.append(cand)
         self._last_proposal = proposal
+        self._drain_adjustments()
 
     def _apply_delivery(self, payload: BatchDeliveredPayload, *, verify: bool) -> None:
         if verify:
@@ -521,8 +553,9 @@ class SessionEngine:
                 acc[2] += r.reward
             if r.group_id is not None and not r.is_eval_only:
                 self._group(r)
-        self.model.observe(results, specs)
+        self.model.observe(model_results(results), specs)
         self.teacher.observe(usable, self.model)
+        self._drain_adjustments()
         self._check_budgets()
 
     def _group(self, r: RolloutResult) -> None:
@@ -553,6 +586,33 @@ class SessionEngine:
             st.budget_exhausted = "max_rollouts"
         elif budgets.max_cost_usd is not None and st.cost_usd >= budgets.max_cost_usd:
             st.budget_exhausted = "max_cost_usd"
+
+    def _drain_adjustments(self) -> None:
+        # Optional teacher hook (duck-typed until the real teacher is integrated): exploration
+        # adjustments made by its overfitting detector, logged as ``exploration_adjusted``. They
+        # are derived from teacher state, so replay drains (and discards) them the same way.
+        drain = getattr(self.teacher, "drain_adjustments", None)
+        if not callable(drain):
+            return
+        for item in drain() or ():
+            payload = (
+                item
+                if isinstance(item, ExplorationAdjustedPayload)
+                else ExplorationAdjustedPayload.model_validate(item)
+            )
+            self.adjustments.append(payload)
+
+    def take_adjustments(self) -> list[ExplorationAdjustedPayload]:
+        """Exploration adjustments drained from the teacher since the last call."""
+        out, self.adjustments = self.adjustments, []
+        return out
+
+    def teacher_diagnostics(self) -> dict[str, JsonValue] | None:
+        """The teacher's optional ``diagnostics()`` (theta_train, theta_holdout, gap, ...)."""
+        diagnostics = getattr(self.teacher, "diagnostics", None)
+        if not callable(diagnostics):
+            return None
+        return cast(dict[str, JsonValue], json.loads(canonical_json(diagnostics())))
 
     def budget_payload(self) -> BudgetExhaustedPayload | None:
         """The ``budget_exhausted`` payload if a budget is used up."""

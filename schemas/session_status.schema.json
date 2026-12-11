@@ -365,6 +365,7 @@
       "title": "HoldoutStatus",
       "type": "object"
     },
+    "JsonValue": {},
     "LeaseStatus": {
       "additionalProperties": false,
       "description": "The single-writer lease held by this session object (E-06).",
@@ -519,6 +520,21 @@
       "default": "",
       "title": "State Reason",
       "type": "string"
+    },
+    "teacher": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Teacher"
     }
   },
   "required": [

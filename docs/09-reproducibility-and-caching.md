@@ -83,7 +83,9 @@ The catalog row (`sessions` table, migration 0002) is the commit point of creati
   (`envloom.session.engine`). Primary events: `policy_advanced`, `proposal`, `batch_delivered`, `materialized` /
   `materialize_failed` (with the spec), `rollouts_reported` (one per `report` call: batch boundaries matter to the
   online update), `holdout_probe_requested`, `teacher_settings_changed`, `session_state_changed`. Derived,
-  informational events (`session_started`, `budget_exhausted`, `snapshot`) change nothing when applied.
+  informational events (`session_started`, `budget_exhausted`, `snapshot`, `exploration_adjusted`) change
+  nothing when applied. `exploration_adjusted` events are drained from the teacher after the call that caused
+  them; replay drains the teacher the same way and discards the result (the teacher state check covers it).
 - **Background work never leaks timing into decisions.** A prefetch or selected-spec build that finishes is
   invisible until the session ingests it at the start of its next call and logs `materialized`. Readiness,
   substitutions, the archive and the ready buffer are therefore functions of the log prefix. Units come from the

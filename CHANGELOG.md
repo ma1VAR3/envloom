@@ -20,6 +20,9 @@ All notable user-visible changes are documented here. The format follows
 - Single-writer session lease in the catalog (migration `0002`, `sessions` table; `session.lease_ttl_s`).
 - Background prefetch of variants through the job executor with substitution of selected specs that are not
   ready yet.
+- Optional teacher hooks: `drain_adjustments()` results are logged as `exploration_adjusted` events and
+  `diagnostics()` appears as `SessionStatus.teacher`. Materialized held-out probe tasks are listed in the
+  teacher's archive; eval-only results feed the teacher but not (yet) the difficulty model.
 - `RolloutResult.signals` (verifier signals, carried into `rollouts_reported`) and the `trajectory_ref`
   convention `trajectories/<owner_id>/<rollout_id>.json` (`envloom.session.trajectory_key`).
 - Families can opt out of the common gates (`common_gates = False`); the `synthetic` family does, so

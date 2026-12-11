@@ -86,8 +86,10 @@ class StubTeacher:
 
     def _candidates(self, rng: np.random.Generator) -> list[Candidate]:
         cands: dict[str, Candidate] = {}
+        training = set(self.ctx.training_repos())
         for c in [*self.ctx.archive(), *self.ctx.ready()]:
-            cands[c.spec.variant_id] = c
+            if c.spec.repo_id in training:  # the archive also holds held-out probe tasks
+                cands[c.spec.variant_id] = c
         for spec in self._unbuilt(self.ctx.training_repos(), self.unbuilt_per_pair, rng):
             cands.setdefault(spec.variant_id, Candidate(spec=spec, kind="new_variant"))
         cap = self.config.caps.max_task_reuse
@@ -182,3 +184,33 @@ class StubTeacher:
 def stub_factory(ctx: TeacherContext, config: TeacherConfig) -> StubTeacher:
     """Teacher factory for ``Workspace.session(teacher=...)``."""
     return StubTeacher(ctx, config)
+
+
+class AdjustingTeacher(StubTeacher):
+    """Stub teacher with the optional ``drain_adjustments`` and ``diagnostics`` hooks."""
+
+    def __init__(self, ctx: TeacherContext, config: TeacherConfig) -> None:
+        super().__init__(ctx, config)
+        self._pending: list[dict[str, JsonValue]] = []
+
+    def observe(self, results: Sequence[RolloutResult], model: DifficultyModel) -> None:
+        """Count results and queue one adjustment per call (as plain dicts, as a duck type may)."""
+        super().observe(results, model)
+        w = float(self.observed)
+        self._pending.append(
+            {"old_weights": {"novelty": w - 1}, "new_weights": {"novelty": w}, "reason": "test"}
+        )
+
+    def drain_adjustments(self) -> list[dict[str, JsonValue]]:
+        """Return and clear the queued adjustments."""
+        out, self._pending = self._pending, []
+        return out
+
+    def diagnostics(self) -> dict[str, JsonValue]:
+        """Teacher-side diagnostics for the status JSON."""
+        return {"observed": self.observed, "theta_gap": None}
+
+
+def adjusting_factory(ctx: TeacherContext, config: TeacherConfig) -> AdjustingTeacher:
+    """Teacher factory for :class:`AdjustingTeacher`."""
+    return AdjustingTeacher(ctx, config)
