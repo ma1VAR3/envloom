@@ -10,7 +10,7 @@ module-level state, so many workspaces can be open in one process.
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import yaml
 from pydantic import JsonValue, ValidationError
@@ -42,7 +42,6 @@ from envloom.schemas.repo import RepoStatus
 from envloom.schemas.task import Task
 from envloom.schemas.variant import VariantSpec
 from envloom.seeding import derive_seed
-from envloom.session.base import Session
 from envloom.storage.base import Storage
 from envloom.storage.cache import WorkingSetCache
 from envloom.storage.factory import is_local_location
@@ -50,6 +49,10 @@ from envloom.workspace import ops
 from envloom.workspace.context import WorkspaceContext
 from envloom.workspace.credentials import WorkspaceCredentials
 from envloom.workspace.difficulty import WorkspaceUnitInfo, model_updated_publisher
+
+if TYPE_CHECKING:
+    from envloom.session.core import OnlineSession, ReplayReport
+    from envloom.session.engine import TeacherFactory
 
 __all__ = ["CONFIG_KEY", "ConfigInput", "Workspace"]
 
@@ -494,12 +497,40 @@ class Workspace:
         self,
         name: str,
         *,
-        config: Path | None = None,
+        config: Path | Mapping[str, Any] | None = None,
         seed: int | None = None,
-        policy_version: str,
-    ) -> Session:
-        """Create or resume an online session (``docs/08`` §1)."""
-        raise NotImplementedError("sessions land in Phase 3")
+        policy_version: str | None = None,
+        teacher: "TeacherFactory | None" = None,
+        holder: str | None = None,
+    ) -> "OnlineSession":
+        """Create or resume an online session; same name ⇒ resume (``docs/08`` §1).
+
+        See :func:`envloom.session.core.open_session` for the arguments. ``policy_version`` is
+        required to create a session; ``teacher`` is a factory ``(context, settings) -> Teacher``.
+        """
+        from envloom.session.core import open_session  # session code imports the workspace
+
+        return open_session(
+            self,
+            name,
+            config=config,
+            seed=seed,
+            policy_version=policy_version,
+            teacher=teacher,
+            holder=holder,
+        )
+
+    def replay_session(
+        self,
+        name: str,
+        *,
+        teacher: "TeacherFactory | None" = None,
+        until_seq: int | None = None,
+    ) -> "ReplayReport":
+        """Rebuild a session from its event log and check every decision (``docs/09`` §6)."""
+        from envloom.session.core import replay_session
+
+        return replay_session(self, name, teacher=teacher, until_seq=until_seq)
 
     def calibrate(
         self, profile: TargetProfile, *, preset: str | None = None, budget_usd: float
