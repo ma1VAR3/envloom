@@ -34,7 +34,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -86,7 +86,6 @@ __all__ = [
     "ContextFactory",
     "PolicyFactory",
     "parse_action",
-    "run_requests",
 ]
 
 logger = logging.getLogger(__name__)
@@ -674,12 +673,3 @@ def _call_cost(pricing: Pricing, usage: LLMUsage) -> float | None:
         cached_input_tokens=usage.cache_read_tokens,
         prompt_tokens_per_call=usage.input_tokens,
     )
-
-
-def run_requests(runner: AgentRunner, requests: Sequence[RunRequest]) -> list[RolloutResult]:
-    """Run several requests concurrently (bounded by the runner's concurrency limit)."""
-    if not requests:
-        return []
-    with ThreadPoolExecutor(max_workers=len(requests)) as pool:
-        batches = list(pool.map(runner.run, requests))
-    return [r for batch in batches for r in batch]

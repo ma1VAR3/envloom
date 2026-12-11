@@ -6,7 +6,7 @@ added here as their phases land; this module must stay a thin layer over the lib
 
 import json
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, cast
 
 import typer
 
@@ -16,6 +16,7 @@ from envloom.errors import EnvloomError
 from envloom.families.registry import get_family, list_families
 from envloom.onboarding import list_curated
 from envloom.reports import (
+    PlanKind,
     Report,
     asset_pool_reports,
     estimate_cost,
@@ -29,7 +30,9 @@ from envloom.reports import (
     workspace_summary,
     write_report_files,
 )
+from envloom.runner.base import BuiltinAgent
 from envloom.schemas import RepoProfile, Task, Unit, export_json_schemas
+from envloom.schemas.profile import TargetProfile
 from envloom.schemas.variant import VariantSpec
 from envloom.workspace import Workspace
 
@@ -342,6 +345,39 @@ def tasks_show(
             _fail(exc)
 
 
+@tasks_app.command("run")
+def tasks_run(
+    task: Annotated[str, typer.Argument(help="Task ID.")],
+    profile: Annotated[
+        Path | None, typer.Option(help="Target profile YAML/JSON (the model to run).")
+    ] = None,
+    agent: Annotated[
+        str | None, typer.Option(help="Built-in agent instead of a profile: oracle or nop.")
+    ] = None,
+    n: Annotated[int, typer.Option("-n", min=1, help="Rollouts.")] = 1,
+    budget_usd: Annotated[
+        float | None, typer.Option(min=0.0, help="Refuse if the upper estimate exceeds this.")
+    ] = None,
+    force: Annotated[bool, typer.Option(help="Run even if over budget.")] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Run rollouts on one task with the configured runner; prints results as JSONL."""
+    if (profile is None) == (agent is None):
+        _fail(EnvloomError("pass exactly one of --profile and --agent"))
+    if agent is not None and agent not in ("oracle", "nop"):
+        _fail(EnvloomError("--agent must be oracle or nop"))
+    with _open(workspace) as ws:
+        try:
+            chosen: TargetProfile | BuiltinAgent = "oracle" if agent == "oracle" else "nop"
+            if profile is not None:
+                chosen = load_target_profile(profile)
+            results = ws.run_task(task, chosen, n=n, budget_usd=budget_usd, force=force)
+        except EnvloomError as exc:
+            _fail(exc)
+    for result in results:
+        typer.echo(result.model_dump_json())
+
+
 families_app = typer.Typer(help="Installed task families and their settings.")
 app.add_typer(families_app, name="families")
 
@@ -534,10 +570,38 @@ def cost_estimate(
     assumptions: Annotated[
         Path | None, typer.Option(help="Token assumptions overriding defaults.")
     ] = None,
+    plan: Annotated[
+        str | None,
+        typer.Option(
+            help="calibrate, generate, session or assets: estimate a planned operation in a "
+            "workspace (-w), with time and measured history."
+        ),
+    ] = None,
+    workspace: WsOpt = None,
     out: OutOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Estimate rollout and build-time LLM costs. Exits with 1 if over a budget."""
+    """Estimate cost (and, with --plan, time). Exits with 1 if over a budget."""
+    if plan is not None:
+        if plan not in ("calibrate", "generate", "session", "assets"):
+            _fail(EnvloomError(f"unknown plan {plan!r}"))
+        try:
+            with Workspace.open(workspace or ".") as ws:
+                estimate = ws.estimate_cost(
+                    cast(PlanKind, plan),
+                    profile=load_target_profile(profile) if profile else None,
+                    n_tasks=tasks or None,
+                    rollouts_per_task=rollouts or None,
+                    n_units=units,
+                    families=family,
+                    budget_usd=budget,
+                )
+        except (EnvloomError, ValueError) as exc:
+            _fail(EnvloomError(str(exc)))
+        _emit(estimate, stem="cost", out=out, as_json=as_json)
+        if estimate.over_budget:
+            raise typer.Exit(1)
+        return
     try:
         estimate = estimate_cost(
             profile=load_target_profile(profile) if profile else None,
@@ -555,3 +619,72 @@ def cost_estimate(
     _emit(estimate, stem="cost", out=out, as_json=as_json)
     if estimate.over_budget:
         raise typer.Exit(1)
+
+
+# --- offline calibration (docs/08 §1, §5) -------------------------------------------------------
+
+
+@app.command("calibrate")
+def calibrate_cmd(
+    profile: Annotated[Path, typer.Option(help="Target profile YAML/JSON.")],
+    budget_usd: Annotated[
+        float | None,
+        typer.Option(min=0.0, help="Budget in USD (default: calibration.budget_usd)."),
+    ] = None,
+    preset: Annotated[str | None, typer.Option(help="Calibration preset.")] = None,
+    tasks: Annotated[int | None, typer.Option(min=1, help="Tasks to run.")] = None,
+    rollouts: Annotated[int | None, typer.Option(min=1, help="Rollouts per task.")] = None,
+    family: Annotated[list[str] | None, typer.Option(help="Family (repeatable).")] = None,
+    repo: Annotated[list[str] | None, typer.Option(help="Repo ID (repeatable).")] = None,
+    run_id: Annotated[str | None, typer.Option(help="Resume this calibration run.")] = None,
+    force: Annotated[bool, typer.Option(help="Start even if over budget.")] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Run offline calibration rollouts for a profile and store its ability (blocks)."""
+    with _open(workspace) as ws:
+        try:
+            job = ws.calibrate(
+                load_target_profile(profile),
+                preset=preset,
+                n_tasks=tasks,
+                rollouts_per_task=rollouts,
+                budget_usd=budget_usd,
+                families=family,
+                repo_ids=repo,
+                run_id=run_id,
+                force=force,
+            )
+            typer.echo(f"calibration job {job.job_id} started", err=True)
+            result = job.wait()
+        except EnvloomError as exc:
+            _fail(exc)
+    _echo_json(result)
+
+
+@app.command("calibrations")
+def calibrations_cmd(
+    profile_id: Annotated[str | None, typer.Option(help="Only runs of this profile.")] = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Finished calibration runs as JSONL (run, profile, status, ability, cost)."""
+    with _open(workspace) as ws:
+        runs = ws.calibrations(profile_id)
+    for run in runs:
+        typer.echo(
+            json.dumps(
+                run.model_dump(
+                    mode="json",
+                    include={
+                        "run_id",
+                        "profile_id",
+                        "status",
+                        "theta_mean",
+                        "theta_sd",
+                        "n_rollouts",
+                        "n_usable",
+                        "cost_usd",
+                    },
+                ),
+                sort_keys=True,
+            )
+        )
