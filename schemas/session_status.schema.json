@@ -1,0 +1,542 @@
+{
+  "$defs": {
+    "AbilityStatus": {
+      "additionalProperties": false,
+      "description": "Posterior ability of the current policy version.",
+      "properties": {
+        "ci90": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Ci90",
+          "type": "array"
+        },
+        "mean": {
+          "title": "Mean",
+          "type": "number"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "sd": {
+          "minimum": 0.0,
+          "title": "Sd",
+          "type": "number"
+        }
+      },
+      "required": [
+        "policy_version",
+        "mean",
+        "sd",
+        "ci90"
+      ],
+      "title": "AbilityStatus",
+      "type": "object"
+    },
+    "BudgetStatus": {
+      "additionalProperties": false,
+      "description": "Session budgets and their use (``docs/17`` \u00a76 E-08).",
+      "properties": {
+        "exhausted": {
+          "anyOf": [
+            {
+              "enum": [
+                "max_rollouts",
+                "max_cost_usd"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exhausted"
+        },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cost Usd"
+        },
+        "max_rollouts": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Rollouts"
+        }
+      },
+      "title": "BudgetStatus",
+      "type": "object"
+    },
+    "CalibrationStatus": {
+      "additionalProperties": false,
+      "description": "Predicted (before learning from them) versus observed rewards of reported rollouts.",
+      "properties": {
+        "n": {
+          "minimum": 0,
+          "title": "N",
+          "type": "integer"
+        },
+        "observed_mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Mean"
+        },
+        "predicted_mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Predicted Mean"
+        }
+      },
+      "required": [
+        "n"
+      ],
+      "title": "CalibrationStatus",
+      "type": "object"
+    },
+    "CountsStatus": {
+      "additionalProperties": false,
+      "description": "Running counters of a session.",
+      "properties": {
+        "cost_usd": {
+          "minimum": 0.0,
+          "title": "Cost Usd",
+          "type": "number"
+        },
+        "duplicates": {
+          "minimum": 0,
+          "title": "Duplicates",
+          "type": "integer"
+        },
+        "empty_slots": {
+          "minimum": 0,
+          "title": "Empty Slots",
+          "type": "integer"
+        },
+        "eval_only": {
+          "minimum": 0,
+          "title": "Eval Only",
+          "type": "integer"
+        },
+        "infra_errors": {
+          "minimum": 0,
+          "title": "Infra Errors",
+          "type": "integer"
+        },
+        "learning_rollouts": {
+          "minimum": 0,
+          "title": "Learning Rollouts",
+          "type": "integer"
+        },
+        "materialize_failed": {
+          "minimum": 0,
+          "title": "Materialize Failed",
+          "type": "integer"
+        },
+        "materialized": {
+          "minimum": 0,
+          "title": "Materialized",
+          "type": "integer"
+        },
+        "policy_versions": {
+          "minimum": 0,
+          "title": "Policy Versions",
+          "type": "integer"
+        },
+        "proposals": {
+          "minimum": 0,
+          "title": "Proposals",
+          "type": "integer"
+        },
+        "rollouts": {
+          "minimum": 0,
+          "title": "Rollouts",
+          "type": "integer"
+        },
+        "substitutions": {
+          "minimum": 0,
+          "title": "Substitutions",
+          "type": "integer"
+        },
+        "tasks_delivered": {
+          "minimum": 0,
+          "title": "Tasks Delivered",
+          "type": "integer"
+        },
+        "train_steps": {
+          "minimum": 0,
+          "title": "Train Steps",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "proposals",
+        "tasks_delivered",
+        "substitutions",
+        "empty_slots",
+        "rollouts",
+        "learning_rollouts",
+        "infra_errors",
+        "eval_only",
+        "duplicates",
+        "cost_usd",
+        "materialized",
+        "materialize_failed",
+        "policy_versions",
+        "train_steps"
+      ],
+      "title": "CountsStatus",
+      "type": "object"
+    },
+    "CoverageStatus": {
+      "additionalProperties": false,
+      "description": "How the delivered tasks spread over repositories, families and units.",
+      "properties": {
+        "family_share": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Family Share",
+          "type": "object"
+        },
+        "repo_share": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Repo Share",
+          "type": "object"
+        },
+        "repos_used": {
+          "minimum": 0,
+          "title": "Repos Used",
+          "type": "integer"
+        },
+        "tasks_delivered": {
+          "minimum": 0,
+          "title": "Tasks Delivered",
+          "type": "integer"
+        },
+        "training_repos": {
+          "minimum": 0,
+          "title": "Training Repos",
+          "type": "integer"
+        },
+        "units_seen": {
+          "minimum": 0,
+          "title": "Units Seen",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "training_repos",
+        "repos_used",
+        "units_seen",
+        "tasks_delivered"
+      ],
+      "title": "CoverageStatus",
+      "type": "object"
+    },
+    "GroupStatus": {
+      "additionalProperties": false,
+      "description": "Completed GRPO groups and the share without learning signal (all equal rewards).",
+      "properties": {
+        "all_fail": {
+          "minimum": 0,
+          "title": "All Fail",
+          "type": "integer"
+        },
+        "all_pass": {
+          "minimum": 0,
+          "title": "All Pass",
+          "type": "integer"
+        },
+        "completed": {
+          "minimum": 0,
+          "title": "Completed",
+          "type": "integer"
+        },
+        "zero_variance": {
+          "minimum": 0,
+          "title": "Zero Variance",
+          "type": "integer"
+        },
+        "zero_variance_share": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Zero Variance Share"
+        }
+      },
+      "required": [
+        "completed",
+        "zero_variance",
+        "all_pass",
+        "all_fail"
+      ],
+      "title": "GroupStatus",
+      "type": "object"
+    },
+    "HoldoutStatus": {
+      "additionalProperties": false,
+      "description": "Held-out probes and the train/holdout gap (``docs/07`` \u00a75).\n\n``gap`` is the training residual minus the holdout residual (residual = observed minus\npredicted mean reward). A growing positive gap means the policy improves on training repos\nfaster than the model expects it to on held-out ones.",
+      "properties": {
+        "gap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gap"
+        },
+        "holdout": {
+          "$ref": "#/$defs/CalibrationStatus"
+        },
+        "holdout_repos": {
+          "minimum": 0,
+          "title": "Holdout Repos",
+          "type": "integer"
+        },
+        "probes_delivered": {
+          "minimum": 0,
+          "title": "Probes Delivered",
+          "type": "integer"
+        },
+        "probes_pending": {
+          "minimum": 0,
+          "title": "Probes Pending",
+          "type": "integer"
+        },
+        "train": {
+          "$ref": "#/$defs/CalibrationStatus"
+        }
+      },
+      "required": [
+        "holdout_repos",
+        "probes_pending",
+        "probes_delivered",
+        "train",
+        "holdout"
+      ],
+      "title": "HoldoutStatus",
+      "type": "object"
+    },
+    "LeaseStatus": {
+      "additionalProperties": false,
+      "description": "The single-writer lease held by this session object (E-06).",
+      "properties": {
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expires At"
+        },
+        "holder": {
+          "title": "Holder",
+          "type": "string"
+        }
+      },
+      "required": [
+        "holder"
+      ],
+      "title": "LeaseStatus",
+      "type": "object"
+    },
+    "PrefetchStatus": {
+      "additionalProperties": false,
+      "description": "Background materialization (``docs/07`` \u00a77).",
+      "properties": {
+        "failed": {
+          "minimum": 0,
+          "title": "Failed",
+          "type": "integer"
+        },
+        "pending": {
+          "minimum": 0,
+          "title": "Pending",
+          "type": "integer"
+        },
+        "ready": {
+          "minimum": 0,
+          "title": "Ready",
+          "type": "integer"
+        },
+        "ready_by_pair": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Ready By Pair",
+          "type": "object"
+        }
+      },
+      "required": [
+        "pending",
+        "ready",
+        "failed"
+      ],
+      "title": "PrefetchStatus",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``Session.status()``: a versioned, JSON-serializable view of a session (E-07).",
+  "properties": {
+    "ability": {
+      "$ref": "#/$defs/AbilityStatus"
+    },
+    "budgets": {
+      "$ref": "#/$defs/BudgetStatus"
+    },
+    "calibration": {
+      "$ref": "#/$defs/CalibrationStatus"
+    },
+    "calibration_current_version": {
+      "$ref": "#/$defs/CalibrationStatus"
+    },
+    "counts": {
+      "$ref": "#/$defs/CountsStatus"
+    },
+    "coverage": {
+      "$ref": "#/$defs/CoverageStatus"
+    },
+    "groups": {
+      "$ref": "#/$defs/GroupStatus"
+    },
+    "holdout": {
+      "$ref": "#/$defs/HoldoutStatus"
+    },
+    "last_snapshot_seq": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Snapshot Seq"
+    },
+    "lease": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LeaseStatus"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "next_seq": {
+      "minimum": 0,
+      "title": "Next Seq",
+      "type": "integer"
+    },
+    "policy_version": {
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "prefetch": {
+      "$ref": "#/$defs/PrefetchStatus"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "active",
+        "paused",
+        "stopped",
+        "exhausted"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "state_reason": {
+      "default": "",
+      "title": "State Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "name",
+    "state",
+    "policy_version",
+    "ability",
+    "calibration",
+    "calibration_current_version",
+    "groups",
+    "coverage",
+    "holdout",
+    "prefetch",
+    "counts",
+    "budgets",
+    "next_seq"
+  ],
+  "title": "SessionStatus",
+  "type": "object"
+}

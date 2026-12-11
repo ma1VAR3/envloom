@@ -17,6 +17,7 @@ from envloom.schemas.packet import DifficultyEstimate, Lockfile, ManifestEntry, 
 from envloom.schemas.profile import TargetProfile
 from envloom.schemas.repo import RepoProfile
 from envloom.schemas.rollout import RolloutResult, RolloutUnit
+from envloom.schemas.session import SessionRecord, SessionStatus
 from envloom.schemas.task import GateResult, Task
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantOrigin, VariantSpec
@@ -38,6 +39,8 @@ __all__ = [
     "RepoProfile",
     "RolloutResult",
     "RolloutUnit",
+    "SessionRecord",
+    "SessionStatus",
     "TargetProfile",
     "Task",
     "Unit",
@@ -55,6 +58,8 @@ _MODELS: dict[str, type[BaseModel]] = {
     "task": Task,
     "target_profile": TargetProfile,
     "rollout_result": RolloutResult,
+    "session_record": SessionRecord,
+    "session_status": SessionStatus,
     "verifier_output": VerifierOutput,
     "manifest_entry": ManifestEntry,
     "lockfile": Lockfile,

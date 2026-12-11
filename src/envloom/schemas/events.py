@@ -12,10 +12,16 @@ from pydantic import AwareDatetime, Field, JsonValue, TypeAdapter
 from envloom.schemas._base import Record, VersionedRecord
 from envloom.schemas.rollout import RolloutResult
 from envloom.schemas.task import GateResult
+from envloom.schemas.variant import VariantSpec
 
 __all__ = [
     "EVENT_ADAPTER",
+    "BatchDeliveredEvent",
+    "BatchDeliveredPayload",
+    "BudgetExhaustedEvent",
+    "BudgetExhaustedPayload",
     "CandidateRecord",
+    "DeliveredTask",
     "Event",
     "ExplorationAdjustedEvent",
     "GateResultEvent",
@@ -32,8 +38,14 @@ __all__ = [
     "PolicyAdvancedEvent",
     "ProposalEvent",
     "RolloutEvent",
+    "RolloutsReportedEvent",
+    "RolloutsReportedPayload",
     "SessionStartedEvent",
+    "SessionStateChangedEvent",
+    "SessionStateChangedPayload",
     "SnapshotEvent",
+    "TeacherSettingsChangedEvent",
+    "TeacherSettingsChangedPayload",
 ]
 
 
@@ -41,6 +53,8 @@ class _EventBase(VersionedRecord):
     seq: int = Field(ge=0)
     ts: AwareDatetime
     worker: str | None = None
+    session_id: str | None = None
+    """Session whose event log holds the event (``None`` for workspace events)."""
 
 
 class SessionStartedPayload(Record):
@@ -49,6 +63,10 @@ class SessionStartedPayload(Record):
     config_hash: str
     seed: int = Field(ge=0)
     tool_version: str
+    name: str | None = None
+    """Session name (sessions only)."""
+    resumed: bool = False
+    """``True`` when an existing session was resumed rather than created."""
 
 
 class SessionStartedEvent(_EventBase):
@@ -98,6 +116,8 @@ class ProposalPayload(Record):
     candidates: list[CandidateRecord]
     selected: list[str]
     rng_path: str
+    eval_probes: list[str] = Field(default_factory=list)
+    """Variant IDs of held-out probes chosen with the batch (``docs/07`` §5)."""
 
 
 class ProposalEvent(_EventBase):
@@ -114,6 +134,8 @@ class MaterializedPayload(Record):
     task_id: str
     gates_summary: dict[str, bool]
     duration_s: float = Field(ge=0.0)
+    spec: VariantSpec | None = None
+    """The materialized spec; sessions record it so their log is self-contained (replay)."""
 
 
 class MaterializedEvent(_EventBase):
@@ -275,6 +297,94 @@ class LLMCostEvent(_EventBase):
     payload: LLMCostPayload
 
 
+class DeliveredTask(Record):
+    """One task of a delivered batch."""
+
+    task_id: str
+    variant_id: str
+    group_size: int = Field(ge=1)
+    substituted_for: str | None = None
+    """Variant ID of the selected spec this task replaces because it was not ready."""
+
+
+class BatchDeliveredPayload(Record):
+    """Payload of ``batch_delivered``: what ``next_batch`` actually handed to the trainer."""
+
+    request_id: str
+    requested: int = Field(ge=0)
+    tasks: list[DeliveredTask]
+    status: Literal["full", "partial", "empty"]
+    """``empty`` is the explicit "buffer empty" signal (``docs/17`` §6 E-09)."""
+
+
+class BatchDeliveredEvent(_EventBase):
+    """A session delivered tasks for a proposal (after substitutions, ``docs/07`` §7)."""
+
+    type: Literal["batch_delivered"] = "batch_delivered"
+    payload: BatchDeliveredPayload
+
+
+class RolloutsReportedPayload(Record):
+    """Payload of ``rollouts_reported``: one ``Session.report`` call."""
+
+    results: list[RolloutResult]
+    """New results, in report order; each carries its verifier ``signals`` (E-12)."""
+    duplicates: list[str] = Field(default_factory=list)
+    """Rollout IDs that were already reported and are ignored."""
+
+
+class RolloutsReportedEvent(_EventBase):
+    """Rollout results were reported to a session (one event per ``report`` call)."""
+
+    type: Literal["rollouts_reported"] = "rollouts_reported"
+    payload: RolloutsReportedPayload
+
+
+class SessionStateChangedPayload(Record):
+    """Payload of ``session_state_changed``."""
+
+    state: Literal["active", "paused", "stopped"]
+    reason: str = ""
+
+
+class SessionStateChangedEvent(_EventBase):
+    """A session was paused, resumed or stopped (``docs/17`` §6 E-08)."""
+
+    type: Literal["session_state_changed"] = "session_state_changed"
+    payload: SessionStateChangedPayload
+
+
+class BudgetExhaustedPayload(Record):
+    """Payload of ``budget_exhausted``."""
+
+    budget: Literal["max_rollouts", "max_cost_usd"]
+    limit: float = Field(ge=0.0)
+    used: float = Field(ge=0.0)
+
+
+class BudgetExhaustedEvent(_EventBase):
+    """A session budget was reached; the session stops proposing tasks (E-08)."""
+
+    type: Literal["budget_exhausted"] = "budget_exhausted"
+    payload: BudgetExhaustedPayload
+
+
+class TeacherSettingsChangedPayload(Record):
+    """Payload of ``teacher_settings_changed``."""
+
+    teacher: dict[str, JsonValue]
+    """The complete new ``teacher:`` settings."""
+    changed: list[str]
+    """Top-level keys whose value changed."""
+
+
+class TeacherSettingsChangedEvent(_EventBase):
+    """Teacher settings changed mid-session (``docs/17`` §6 E-10); replay applies it in order."""
+
+    type: Literal["teacher_settings_changed"] = "teacher_settings_changed"
+    payload: TeacherSettingsChangedPayload
+
+
 Event = Annotated[
     SessionStartedEvent
     | PolicyAdvancedEvent
@@ -289,7 +399,12 @@ Event = Annotated[
     | NoteEvent
     | JobProgressEvent
     | GateResultEvent
-    | LLMCostEvent,
+    | LLMCostEvent
+    | BatchDeliveredEvent
+    | RolloutsReportedEvent
+    | SessionStateChangedEvent
+    | BudgetExhaustedEvent
+    | TeacherSettingsChangedEvent,
     Field(discriminator="type"),
 ]
 """Any event-log record, discriminated by ``type``."""
