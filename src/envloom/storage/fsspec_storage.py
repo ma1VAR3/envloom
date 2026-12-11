@@ -1,8 +1,16 @@
 """:class:`~envloom.storage.Storage` over any ``fsspec`` filesystem (D-25).
 
 Covers S3-compatible object stores (``s3://bucket/prefix``, ``envloom[s3]``), GCS, Azure and any
-other fsspec protocol. Credentials never pass through envloom's config: they come from environment
-variables or the filesystem library's standard credential chain (``docs/17`` §2.1).
+other fsspec protocol. Credentials never pass through envloom's config: they are passed per
+workspace (``WorkspaceCredentials.storage_options``) or come from the filesystem library's standard
+credential chain (``docs/17`` §2.1, §6 E-03).
+
+**No rename on object stores** (``docs/17`` §6 E-22). S3-compatible stores have no atomic rename
+(a "move" is copy + delete). Every write is therefore one whole-object ``PUT`` to its final key
+(``pipe_file``): readers see the old or the new object, never a partial one. Multi-object results
+(task directories, asset pools) are committed by writing content-addressed, write-once keys first
+and recording them in the catalog last, never by renaming a staging prefix. Only ``file://`` roots
+use temporary file + ``fsync`` + rename.
 """
 
 import contextlib
@@ -43,7 +51,9 @@ class FsspecStorage(BaseStorage):
             supplies the root path.
         local_cache: Working-set cache used by :meth:`materialize`.
         **options: Filesystem options passed to fsspec, e.g. ``endpoint_url`` for S3-compatible
-            stores. Never put credentials here; use the environment.
+            stores, plus per-workspace credentials (``key``/``secret``) when given through
+            ``WorkspaceCredentials``. Each instance gets its own filesystem object
+            (``skip_instance_cache``), so workspaces never share clients or listing caches.
     """
 
     def __init__(
@@ -56,6 +66,9 @@ class FsspecStorage(BaseStorage):
     ) -> None:
         super().__init__(local_cache)
         if fs is None:
+            # fsspec shares filesystem instances (with their connections and listing caches)
+            # process-wide by default; each workspace gets its own (docs/17 §6 E-03).
+            options.setdefault("skip_instance_cache", True)
             fs, root = fsspec.core.url_to_fs(url, **options)
         else:
             root = fs._strip_protocol(url)
@@ -81,7 +94,11 @@ class FsspecStorage(BaseStorage):
         return bytes(data)
 
     def write_bytes(self, key: str, data: bytes) -> None:
-        """Write ``data``; object stores replace objects atomically, local files use a rename."""
+        """Write ``data`` to ``key``.
+
+        Object stores get one whole-object put to the final key (no temporary key, no rename);
+        ``file://`` roots use temporary file + ``fsync`` + rename.
+        """
         path = self._path(key)
         if self._is_local:
             atomic_write_bytes(Path(path), data)

@@ -82,7 +82,7 @@ class ReconstructFamily:
         """Difficulty direction of each knob (bools and literals ordered as in the knob model)."""
         return {
             "keep_docstring": "harder_down",
-            "keep_tests_visible": "harder_down",
+            "keep_tests_visible": "harder_up",  # all -> partial -> none
             "stub_style": "harder_up",
             "hint_level": "harder_down",
         }

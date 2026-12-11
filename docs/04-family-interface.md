@@ -137,6 +137,10 @@ implementing `predict(qs, knobs) -> RewardDistribution` and its log-likelihood.
 - Each knob declares its type, range, default, and **direction** (does increasing it make tasks harder?). The
   direction lets the teacher search and lets the model enforce monotonicity ([06](06-difficulty-model.md#monotonicity)).
 - Knob effects enter the difficulty model as additive shifts on unit logits (shared across repos, per family).
+- String-valued knobs are ordinal in the order of the values of their `Literal` annotation in the knob schema,
+  and the declared direction refers to that order (e.g. reconstruct `keep_tests_visible: all → partial → none`
+  is `harder_up`) [DEFAULT]. The workspace reads the order from the schema when it builds the difficulty model's
+  family metadata ([06 §8](06-difficulty-model.md)).
 - Cross-family knobs [DEFAULT names]: `hint_level` (0..k, harder_down), `stated_count` (bool, harder_down when
   true), `decoys` (int, harder_up — confounder units that must **not** be changed).
 

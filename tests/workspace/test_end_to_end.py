@@ -3,8 +3,10 @@
 Runs on the unsafe local sandbox (no Docker), so it exercises the wiring between onboarding, the
 three families, materialization, gates, storage, catalog and events, not container isolation.
 The ``remote`` variant (``docker`` marker) runs the same flow on an S3-compatible store
-(SeaweedFS) with a PostgreSQL catalog; the ``slow`` rebuild test checks that a second workspace
-with the same seed produces byte-identical tasks (``docs/14`` Phase 1 exit criteria).
+(SeaweedFS) with a PostgreSQL catalog; the ``norename`` variant (``slow``) runs it on an
+in-memory object store that refuses rename, move and copy (``docs/17`` §6 E-22); the ``slow``
+rebuild test checks that a second workspace with the same seed produces byte-identical tasks
+(``docs/14`` Phase 1 exit criteria).
 """
 
 import uuid
@@ -15,9 +17,11 @@ from typing import Any
 import pytest
 
 from envloom.errors import EnvloomError
-from envloom.workspace import Workspace
+from envloom.storage import FsspecStorage, WorkingSetCache
+from envloom.workspace import Workspace, WorkspaceCredentials
 from tests.catalog.conftest import PG_PASSWORD, postgres_port  # noqa: F401 - fixture
 from tests.storage.conftest import S3_BUCKET, s3_endpoint  # noqa: F401 - fixture
+from tests.storage.no_rename_fs import NoRenameFileSystem
 
 FAMILIES = ("bugfix", "testwrite", "reconstruct")
 MINILIB = Path(__file__).parents[1] / "fixtures" / "repos" / "minilib"
@@ -56,13 +60,21 @@ def _onboard_and_build(ws: Workspace) -> tuple[str, Any]:
     return repo_id, ws.build_assets(FAMILIES).wait()
 
 
-@pytest.fixture(scope="module", params=["local", pytest.param("remote", marks=pytest.mark.docker)])
+@pytest.fixture(
+    scope="module",
+    params=[
+        "local",
+        pytest.param("norename", marks=pytest.mark.slow),
+        pytest.param("remote", marks=pytest.mark.docker),
+    ],
+)
 def built(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[Any]:
     tmp = tmp_path_factory.mktemp("e2e")
     location: str | Path = tmp / "ws"
     backends: dict[str, Any] = {}
+    credentials = None
     if request.param == "remote":
         import psycopg
 
@@ -75,14 +87,32 @@ def built(
         location = f"s3://{S3_BUCKET}/e2e-{uuid.uuid4().hex[:8]}"
         backends = {
             "storage": {"kind": "s3", "options": {"endpoint_url": endpoint}},
-            "catalog": {"url": f"{base}/{db}"},
+            "catalog": {"url": f"postgresql://postgres@127.0.0.1:{port}/{db}"},
         }
+        credentials = WorkspaceCredentials(catalog_options={"password": PG_PASSWORD})
+    storage = None
+    fs: NoRenameFileSystem | None = None
+    if request.param == "norename":
+        # An object store without rename (docs/17 §6 E-22): the whole flow must work on it.
+        fs = NoRenameFileSystem()
+        location = f"norename://e2e-{uuid.uuid4().hex[:8]}"
+        storage = FsspecStorage(
+            location, fs=fs, local_cache=WorkingSetCache(tmp / "cache", max_bytes=10**9)
+        )
+        backends = {"catalog": {"url": f"sqlite:///{tmp}/catalog.sqlite"}}
     events: list[Any] = []
-    ws = Workspace.init(location, config=_config(tmp / "cache", backends))
+    ws = Workspace.init(
+        location,
+        config=_config(tmp / "cache", backends),
+        credentials=credentials,
+        storage=storage,
+    )
     ws.subscribe(events.append)
     repo_id, result = _onboard_and_build(ws)
     yield ws, repo_id, result, events
     ws.close()
+    if fs is not None:
+        assert fs.attempts == []
 
 
 def test_assets_built_for_all_families(built: Any) -> None:
@@ -120,6 +150,20 @@ def test_sample_and_materialize(built: Any, family: str) -> None:
     kinds = {(e.type, getattr(e.payload, "task_id", None)) for e in events}
     assert ("materialized", task.task_id) in kinds
     assert ("gate_result", task.task_id) in kinds
+
+
+def test_difficulty_model_predicts_every_family(built: Any) -> None:
+    ws, repo_id, _, _ = built
+    model = ws.difficulty_model(publish_events=False)
+    model.advance("v0", 0)
+    for family in FAMILIES:
+        spec = ws.sample_specs(family, repo_id, n=1)[0]
+        pred = model.predict(spec)
+        assert 0.0 < pred.p_mean < 1.0, family
+        info = model._info  # the workspace lookup: features from Family.unit_features
+        assert info.unit_features(spec.unit_ids[0]) is not None
+    composition = {f: model._composition(f) for f in FAMILIES}
+    assert composition == {"bugfix": "all", "testwrite": "fraction", "reconstruct": "all"}
 
 
 def _task_bytes(ws: Workspace, prefix: str) -> dict[str, bytes]:

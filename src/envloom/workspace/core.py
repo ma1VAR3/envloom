@@ -19,7 +19,10 @@ from envloom import __version__
 from envloom.catalog.base import Catalog
 from envloom.catalog.sql import expand_catalog_url
 from envloom.config.loading import deep_merge, load_config
-from envloom.config.models import BackendRef, EnvloomConfig
+from envloom.config.models import BackendRef, DifficultyConfig, EnvloomConfig
+from envloom.difficulty.info import CompositionName
+from envloom.difficulty.irt import IrtModel
+from envloom.difficulty.prior import GlobalPrior, load_global_prior, save_global_prior
 from envloom.errors import ConfigError, FamilyNotFoundError, WorkspaceError
 from envloom.events.base import EventSink
 from envloom.events.bus import AsyncEventBus
@@ -32,17 +35,21 @@ from envloom.onboarding.pipeline import Visibility
 from envloom.plugins import build_catalog, build_executor, build_sandbox, build_sink, build_storage
 from envloom.runner.base import Runner
 from envloom.sandbox.base import SandboxBackend
+from envloom.schemas._base import RewardMode
 from envloom.schemas.export import ExportSpec
 from envloom.schemas.profile import TargetProfile
 from envloom.schemas.repo import RepoStatus
 from envloom.schemas.task import Task
 from envloom.schemas.variant import VariantSpec
+from envloom.seeding import derive_seed
 from envloom.session.base import Session
 from envloom.storage.base import Storage
 from envloom.storage.cache import WorkingSetCache
 from envloom.storage.factory import is_local_location
 from envloom.workspace import ops
 from envloom.workspace.context import WorkspaceContext
+from envloom.workspace.credentials import WorkspaceCredentials
+from envloom.workspace.difficulty import WorkspaceUnitInfo, model_updated_publisher
 
 __all__ = ["CONFIG_KEY", "ConfigInput", "Workspace"]
 
@@ -70,6 +77,21 @@ def _storage_ref(location: str, ref: BackendRef) -> BackendRef:
     if ref.kind == "local" and not is_local_location(location):
         return BackendRef(kind=location.split("://", 1)[0], options=ref.options)
     return ref
+
+
+def _catalog_options(
+    cfg: EnvloomConfig, credentials: WorkspaceCredentials | None
+) -> dict[str, Any]:
+    """Catalog factory options: the configured scope (only when set) plus per-workspace secrets."""
+    ref = cfg.backends.catalog
+    options: dict[str, Any] = {}
+    if ref.db_schema is not None:
+        options["db_schema"] = ref.db_schema
+    if ref.table_prefix:
+        options["table_prefix"] = ref.table_prefix
+    if credentials is not None:
+        options.update(credentials.catalog_options)
+    return options
 
 
 class Workspace:
@@ -119,6 +141,7 @@ class Workspace:
         executor: JobExecutor | None = None,
         sinks: Sequence[EventSink] = (),
         llm: LLMClient | None = None,
+        credentials: WorkspaceCredentials | None = None,
     ) -> Self:
         """Create a new workspace and migrate its catalog.
 
@@ -131,6 +154,8 @@ class Workspace:
             executor: Ready-made job executor (overrides ``backends.executor``).
             sinks: Extra event sinks besides those in ``backends.sinks``.
             llm: Ready-made LLM client (overrides the ``llm`` section).
+            credentials: Secrets for the storage and catalog built from ``backends.*``, for this
+                workspace only; never written to ``envloom.yaml`` (``docs/17`` §6 E-03).
 
         Raises:
             WorkspaceError: If a workspace already exists at ``location``.
@@ -139,13 +164,20 @@ class Workspace:
         cfg = _coerce_config(config)
         local_cache = WorkingSetCache.from_config(cfg.resources)
         if storage is None:
-            storage = build_storage(_storage_ref(loc, cfg.backends.storage), loc, local_cache)
+            storage = build_storage(
+                _storage_ref(loc, cfg.backends.storage),
+                loc,
+                local_cache,
+                secrets=credentials.storage_options if credentials else None,
+            )
         if storage.exists(CONFIG_KEY):
             raise WorkspaceError(f"a workspace already exists at {loc}; use Workspace.open")
         body = cfg.model_dump(mode="json", exclude={"workspace"})
         storage.write_bytes(CONFIG_KEY, yaml.safe_dump(body, sort_keys=True).encode("utf-8"))
         _log.info("initialized workspace at %s", storage.url)
-        return cls._assemble(loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm)
+        return cls._assemble(
+            loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm, credentials
+        )
 
     @classmethod
     def open(
@@ -159,6 +191,7 @@ class Workspace:
         executor: JobExecutor | None = None,
         sinks: Sequence[EventSink] = (),
         llm: LLMClient | None = None,
+        credentials: WorkspaceCredentials | None = None,
     ) -> Self:
         """Open an existing workspace; its ``envloom.yaml`` is merged with ``overrides``.
 
@@ -177,6 +210,7 @@ class Workspace:
                 _storage_ref(loc, boot.backends.storage),
                 loc,
                 WorkingSetCache.from_config(boot.resources),
+                secrets=credentials.storage_options if credentials else None,
             )
         if not storage.exists(CONFIG_KEY):
             raise WorkspaceError(f"no workspace at {loc} (missing {CONFIG_KEY}); run envloom init")
@@ -191,7 +225,9 @@ class Workspace:
         except ValidationError as exc:
             raise ConfigError(f"invalid configuration in {loc}:\n{exc}") from exc
         local_cache = WorkingSetCache.from_config(cfg.resources)
-        return cls._assemble(loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm)
+        return cls._assemble(
+            loc, cfg, storage, local_cache, catalog, sandbox, executor, sinks, llm, credentials
+        )
 
     @classmethod
     def _assemble(
@@ -205,9 +241,13 @@ class Workspace:
         executor: JobExecutor | None,
         sinks: Sequence[EventSink],
         llm: LLMClient | None,
+        credentials: WorkspaceCredentials | None = None,
     ) -> Self:
         if catalog is None:
-            catalog = build_catalog(expand_catalog_url(cfg.backends.catalog.url, location))
+            catalog = build_catalog(
+                expand_catalog_url(cfg.backends.catalog.url, location),
+                options=_catalog_options(cfg, credentials),
+            )
         catalog.migrate()
         configured = [build_sink(ref) for ref in cfg.backends.sinks]
         bus = AsyncEventBus([*configured, *sinks])
@@ -397,6 +437,58 @@ class Workspace:
         return ops.materialize_spec(
             self, spec, run_gates=run_gates, check_determinism=check_determinism
         )
+
+    # --- difficulty model (docs/06; envloom.workspace.difficulty) ---
+    def difficulty_model(
+        self,
+        *,
+        seed: int | None = None,
+        config: DifficultyConfig | None = None,
+        reward_modes: Mapping[str, RewardMode] | None = None,
+        compositions: Mapping[str, CompositionName] | None = None,
+        use_global_prior: bool = True,
+        publish_events: bool = True,
+        auto_refit: bool = True,
+    ) -> IrtModel:
+        """A new IRT difficulty model wired to this workspace (``docs/06`` §8).
+
+        Unit features come from the catalog through ``Family.unit_features``; composition rules,
+        knob directions and knob level orders from the registered family plugins (see
+        :mod:`envloom.workspace.difficulty` for the rule mapping). The workspace-global prior
+        ``difficulty/global_prior.json`` is loaded from this workspace's storage if present.
+
+        Args:
+            seed: Seed of the model's derived random numbers (default: derived from the
+                workspace seed).
+            config: ``difficulty:`` settings (default: the workspace's).
+            reward_modes: Reward mode per family (default: each plugin's default mode).
+            compositions: Explicit composition rule per family.
+            use_global_prior: Start from the workspace-global prior when one exists.
+            publish_events: Publish a ``model_updated`` event for every online update and refit.
+            auto_refit: Refit periodically and on ``advance`` (``docs/06`` §3).
+        """
+        return IrtModel(
+            config or self.config.difficulty,
+            WorkspaceUnitInfo(self, reward_modes=reward_modes, compositions=compositions),
+            global_prior=self.load_difficulty_prior() if use_global_prior else None,
+            seed=derive_seed(self.config.seed, "difficulty") if seed is None else seed,
+            auto_refit=auto_refit,
+            on_report=model_updated_publisher(self) if publish_events else None,
+        )
+
+    def load_difficulty_prior(self) -> GlobalPrior | None:
+        """The workspace-global difficulty prior, or ``None`` if none was saved yet."""
+        return load_global_prior(self.storage)
+
+    def save_difficulty_prior(self, model: IrtModel) -> GlobalPrior:
+        """Export ``model``'s population parameters as the workspace-global prior and save it.
+
+        Overwrites ``difficulty/global_prior.json`` in this workspace only (E-04): a model built by
+        :meth:`difficulty_model` started from the previous prior, so its fit already includes it.
+        """
+        prior = model.export_global_prior()
+        save_global_prior(self.storage, prior)
+        return prior
 
     def session(
         self,

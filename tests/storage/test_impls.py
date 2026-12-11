@@ -2,7 +2,9 @@
 
 import os
 import threading
+import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,6 +20,7 @@ from envloom.storage.factory import (
 )
 from envloom.storage.fsspec_storage import _strip_userinfo
 from envloom.storage.keys import check_prefix
+from tests.storage.no_rename_fs import NoRenameFileSystem
 
 
 def test_cache_evicts_least_recently_used(tmp_path: Path) -> None:
@@ -132,8 +135,6 @@ def test_factories(tmp_path: Path, cache: WorkingSetCache) -> None:
         local_storage(str(tmp_path), cache, endpoint_url="x")
     with pytest.raises(ConfigError, match="local path"):
         local_storage("s3://bucket/x", cache)
-    with pytest.raises(ConfigError, match="credentials"):
-        fsspec_storage("memory://x", cache, secret="hunter2")
     assert isinstance(fsspec_storage("memory://factory-x", cache), FsspecStorage)
     with pytest.raises(ConfigError, match="s3://"):
         s3_storage("gs://bucket/x", cache)
@@ -146,3 +147,41 @@ def test_location_helpers(tmp_path: Path) -> None:
     assert not is_local_location("s3://b/x")
     assert local_path_of("file:///a%20b/c") == Path("/a b/c")
     assert check_prefix("") == ""
+
+
+def test_object_store_writes_go_straight_to_final_keys(cache: WorkingSetCache) -> None:
+    """E-22: one whole-object put per write, to the final key; no temporary key, no rename."""
+    puts: list[str] = []
+
+    class Recording(NoRenameFileSystem):
+        def pipe_file(self, path: str, value: bytes, *args: Any, **kwargs: Any) -> None:
+            puts.append(path)
+            super().pipe_file(path, value, *args, **kwargs)
+
+    fs = Recording()
+    root = f"norename://ws-{uuid.uuid4().hex}"
+    storage = FsspecStorage(root, fs=fs, local_cache=cache)
+    storage.write_bytes("a/b.json", b"1")
+    storage.write_bytes("a/b.json", b"2")
+    digest = storage.put_blob(b"x")
+    storage.put_blob(b"x")  # put-if-absent: no second put
+    prefix = root.removeprefix("norename:/")
+    assert puts == [f"{prefix}/a/b.json", f"{prefix}/a/b.json", f"{prefix}/blobs/{digest}"]
+    assert fs.attempts == [] and storage.read_bytes("a/b.json") == b"2"
+
+
+def test_local_writes_still_use_atomic_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local roots keep temp file + fsync + rename (``docs/17`` §2.1)."""
+    renamed: list[str] = []
+    real = Path.replace
+
+    def spy(self: Path, target: Any) -> Path:
+        renamed.append(Path(target).name)
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", spy)
+    LocalStorage(tmp_path / "ws").write_bytes("k.json", b"1")
+    FsspecStorage((tmp_path / "ws2").as_uri()).write_bytes("k.json", b"1")
+    assert renamed == ["k.json", "k.json"]

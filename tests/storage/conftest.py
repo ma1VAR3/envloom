@@ -9,6 +9,7 @@ import pytest
 
 from envloom.storage import FsspecStorage, LocalStorage, Storage, WorkingSetCache
 from tests.dockerutil import service_container
+from tests.storage.no_rename_fs import NoRenameFileSystem
 
 S3_IMAGE = "chrislusf/seaweedfs:latest"
 """S3-compatible server for the docker test. MinIO images are no longer pullable anonymously
@@ -55,20 +56,30 @@ def s3_endpoint() -> Iterator[str]:
         "local",
         "fsspec-file",
         "fsspec-memory",
+        "fsspec-norename",
         pytest.param("s3", marks=pytest.mark.docker),
     ]
 )
-def storage(request: pytest.FixtureRequest, tmp_path: Path, cache: WorkingSetCache) -> Storage:
+def storage(
+    request: pytest.FixtureRequest, tmp_path: Path, cache: WorkingSetCache
+) -> Iterator[Storage]:
     kind = request.param
     if kind == "local":
-        return LocalStorage(tmp_path / "ws", local_cache=cache)
-    if kind == "fsspec-file":
-        return FsspecStorage((tmp_path / "ws").as_uri(), local_cache=cache)
-    if kind == "fsspec-memory":
-        return FsspecStorage(f"memory://envloom-{uuid.uuid4().hex}", local_cache=cache)
-    endpoint = request.getfixturevalue("s3_endpoint")
-    return FsspecStorage(
-        f"s3://{S3_BUCKET}/ws-{uuid.uuid4().hex[:8]}",
-        local_cache=cache,
-        endpoint_url=endpoint,
-    )
+        yield LocalStorage(tmp_path / "ws", local_cache=cache)
+    elif kind == "fsspec-file":
+        yield FsspecStorage((tmp_path / "ws").as_uri(), local_cache=cache)
+    elif kind == "fsspec-memory":
+        yield FsspecStorage(f"memory://envloom-{uuid.uuid4().hex}", local_cache=cache)
+    elif kind == "fsspec-norename":
+        # An object store without rename (E-22): the whole contract must hold without one.
+        fs = NoRenameFileSystem()
+        before = len(fs.attempts)
+        yield FsspecStorage(f"norename://ws-{uuid.uuid4().hex}", fs=fs, local_cache=cache)
+        assert fs.attempts[before:] == []
+    else:
+        endpoint = request.getfixturevalue("s3_endpoint")
+        yield FsspecStorage(
+            f"s3://{S3_BUCKET}/ws-{uuid.uuid4().hex[:8]}",
+            local_cache=cache,
+            endpoint_url=endpoint,
+        )

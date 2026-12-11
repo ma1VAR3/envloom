@@ -9,8 +9,8 @@ import sqlalchemy as sa
 
 from envloom.catalog import SqlCatalog, expand_catalog_url
 from envloom.catalog.sql import _insert_ignore, _upsert
-from envloom.catalog.tables import VERSION_TABLE, units
-from envloom.errors import ConfigError
+from envloom.catalog.tables import VERSION_TABLE, make_tables, units
+from envloom.errors import ConfigError, NotFoundError
 from envloom.schemas.rollout import RolloutResult
 from tests.catalog.test_contract import make_rollout, make_task, make_unit
 
@@ -139,3 +139,111 @@ def test_postgres_bulk_and_concurrency(postgres_url: str) -> None:
     assert len(cat.list_rollouts()) == 20
     assert len(list(cat.iter_observations())) == 40
     cat.close()
+
+
+# --- per-workspace scoping (docs/17 §6 E-03) ---
+
+
+def _fill(cat: SqlCatalog, tag: int) -> None:
+    cat.upsert_units([make_unit(tag), make_unit(tag + 1)])
+    cat.upsert_task(make_task("t-" + f"{tag:x}" * 16, "vs-" + "a" * 16))
+    cat.add_rollouts([make_rollout(f"roll-{tag}")])
+
+
+def _assert_isolated(cats: dict[int, SqlCatalog]) -> None:
+    for tag, cat in cats.items():
+        assert [u.unit_id for u in cat.list_units()] == [f"u-{tag:012x}", f"u-{tag + 1:012x}"]
+        assert [r.rollout_id for r in cat.list_rollouts()] == [f"roll-{tag}"]
+        assert len(list(cat.iter_observations())) == 2
+        assert cat.get_task("t-" + f"{tag:x}" * 16).variant_id == "vs-" + "a" * 16
+        for other in cats:
+            if other != tag:
+                with pytest.raises(NotFoundError):
+                    cat.get_units([f"u-{other:012x}"])
+
+
+def test_table_prefixes_share_one_sqlite_file(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path}/shared.sqlite"
+    cats = {
+        2: SqlCatalog(url),
+        4: SqlCatalog(url, table_prefix="ws_a_"),
+        6: SqlCatalog(url, table_prefix="ws_b_"),
+    }
+    try:
+        for cat in cats.values():
+            cat.migrate()
+            cat.migrate()  # idempotent per scope
+        for tag, cat in cats.items():
+            _fill(cat, tag)
+        _assert_isolated(cats)
+        con = sqlite3.connect(tmp_path / "shared.sqlite")
+        try:
+            names = {r[0] for r in con.execute("SELECT name FROM sqlite_master")}
+            for prefix in ("", "ws_a_", "ws_b_"):
+                assert {f"{prefix}units", f"{prefix}{VERSION_TABLE}"} <= names
+                assert f"{prefix}ix_units_status" in names
+                version = con.execute(f"SELECT version_num FROM {prefix}{VERSION_TABLE}")
+                assert version.fetchall() == [("0001",)]
+        finally:
+            con.close()
+    finally:
+        for cat in cats.values():
+            cat.close()
+
+
+def test_scope_validation() -> None:
+    with pytest.raises(ConfigError, match="no schemas"):
+        SqlCatalog("sqlite://", db_schema="ws_a")
+    for bad in ("WS_", "1ws", "ws-a", "x" * 25):
+        with pytest.raises(ConfigError, match="table prefix"):
+            SqlCatalog("sqlite://", table_prefix=bad)
+    with pytest.raises(ConfigError, match="schema"):
+        make_tables("", "Bad-Schema")
+    assert make_tables("ws_a_", "tenant").version_table == "ws_a_" + VERSION_TABLE
+
+
+def test_password_is_passed_but_never_rendered() -> None:
+    if importlib.util.find_spec("psycopg") is None:
+        pytest.skip("needs envloom[postgres]")
+    cat = SqlCatalog("postgresql://user@localhost:1/db", password="hunter2")
+    assert cat.engine.url.password == "hunter2"
+    assert "hunter2" not in cat.url and "hunter2" not in repr(cat.engine)
+
+
+@pytest.mark.docker
+def test_postgres_schemas_and_prefixes_share_one_database(postgres_url: str) -> None:
+    cats = {
+        2: SqlCatalog(postgres_url),
+        4: SqlCatalog(postgres_url, db_schema="ws_a"),
+        6: SqlCatalog(postgres_url, db_schema="ws_b"),
+        8: SqlCatalog(postgres_url, db_schema="ws_a", table_prefix="p_"),
+    }
+    try:
+        for cat in cats.values():
+            cat.migrate()
+            cat.migrate()
+        for tag, cat in cats.items():
+            _fill(cat, tag)
+        _assert_isolated(cats)
+        with cats[2].engine.connect() as conn:
+            schemas = set(
+                conn.execute(sa.text("SELECT schema_name FROM information_schema.schemata"))
+                .scalars()
+                .all()
+            )
+            assert {"ws_a", "ws_b"} <= schemas
+            versions = conn.execute(
+                sa.text(
+                    "SELECT table_schema, table_name FROM information_schema.tables "
+                    "WHERE table_name LIKE '%envloom_alembic_version'"
+                )
+            ).all()
+        assert sorted(versions) == [
+            ("public", VERSION_TABLE),
+            ("ws_a", VERSION_TABLE),
+            ("ws_a", "p_" + VERSION_TABLE),
+            ("ws_b", VERSION_TABLE),
+        ]
+    finally:
+        for cat in cats.values():
+            cat.close()

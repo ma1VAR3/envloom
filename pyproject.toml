@@ -44,6 +44,7 @@ dependencies = [
     "numpy>=1.26",
     "pydantic>=2.7",
     "pyyaml>=6.0",
+    "scipy>=1.11",
     "sqlalchemy>=2.0",
     "typer>=0.12",
 ]
@@ -69,6 +70,7 @@ postgres = [
 [project.entry-points."envloom.families"]
 bugfix = "envloom.families.bugfix:Bugfix"
 reconstruct = "envloom.families.reconstruct:ReconstructFamily"
+synthetic = "envloom.sim.family:SyntheticFamily"
 testwrite = "envloom.families.testwrite:TestwriteFamily"
 
 [dependency-groups]
@@ -78,6 +80,7 @@ dev = [
     "pytest>=8.3",
     "pytest-cov>=5.0",
     "ruff>=0.6",
+    "scipy-stubs>=1.17.1.5",
     "types-PyYAML>=6.0",
 ]
 

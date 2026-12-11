@@ -31,6 +31,7 @@ def test_backend_defaults_match_spec() -> None:
     backends = EnvloomConfig().backends
     assert backends.storage.kind == "local"
     assert backends.catalog.url == "sqlite:///{workspace}/catalog.sqlite"
+    assert (backends.catalog.db_schema, backends.catalog.table_prefix) == (None, "")
     assert backends.sandbox.kind == "harbor"
     assert backends.sandbox.options == {"env": "docker"}
     assert backends.executor.options == {"max_workers": 8}
@@ -44,7 +45,7 @@ def test_spec_example_keys_are_accepted(tmp_path: Path) -> None:
         "workspace: {path: 's3://bucket/prefix'}\n"
         "backends:\n"
         "  storage: {kind: s3, options: {endpoint_url: 'https://example.invalid', region: auto}}\n"
-        "  catalog: {url: 'postgresql://user@host/db'}\n"
+        "  catalog: {url: 'postgresql://user@host/db', db_schema: ws_a, table_prefix: t_}\n"
         "  sinks: [{kind: callback}, {kind: otel}]\n"
         "teacher: {families_mix: {bugfix: 0.5, testwrite: 0.5}}\n"
     )
@@ -88,6 +89,9 @@ def test_empty_file_is_empty_mapping(tmp_path: Path) -> None:
         ("teacher:\n  families_mix: {bugfix: 0}\n", "positive total"),
         ("- just\n- a list\n", "mapping"),
         ("seed: [unclosed\n", "cannot read"),
+        ("backends:\n  catalog: {url: 'postgresql://u:pw@h/db'}\n", "must not contain a password"),
+        ("backends:\n  catalog: {table_prefix: 'Bad-'}\n", "table_prefix"),
+        ("backends:\n  catalog: {db_schema: 'a b'}\n", "db_schema"),
     ],
 )
 def test_invalid_configs_raise_config_error(tmp_path: Path, text: str, match: str) -> None:
@@ -95,3 +99,19 @@ def test_invalid_configs_raise_config_error(tmp_path: Path, text: str, match: st
     path.write_text(text)
     with pytest.raises(ConfigError, match=match):
         load_config([path])
+
+
+def test_catalog_scope_patterns_match_the_catalog_package() -> None:
+    """Config repeats the catalog's identifier patterns (it must not import SQLAlchemy)."""
+    from envloom.catalog import tables
+    from envloom.config.models import CatalogBackendConfig
+
+    fields = CatalogBackendConfig.model_fields
+    patterns = {
+        name: next(m.pattern for m in fields[name].metadata if hasattr(m, "pattern"))
+        for name in ("db_schema", "table_prefix")
+    }
+    assert patterns == {
+        "db_schema": tables.SCHEMA_PATTERN,
+        "table_prefix": tables.TABLE_PREFIX_PATTERN,
+    }

@@ -24,8 +24,9 @@ __all__ = [
     "s3_storage",
 ]
 
-#: Option names that carry credentials. They are refused in configuration (keys come from the
-#: environment or the storage library's credential chain, never from envloom files).
+#: Option names that carry credentials. They are refused in configuration (which is stored in
+#: ``envloom.yaml``); pass them per workspace through ``WorkspaceCredentials`` instead, or rely on
+#: the storage library's credential chain.
 SECRET_OPTION_NAMES = frozenset(
     {
         "key",
@@ -48,8 +49,9 @@ def check_no_secrets(options: dict[str, Any], where: str) -> None:
     bad = sorted(SECRET_OPTION_NAMES.intersection(options))
     if bad:
         raise ConfigError(
-            f"{where} must not contain credentials ({', '.join(bad)}); provide them through "
-            "environment variables or the storage library's credential chain instead"
+            f"{where} must not contain credentials ({', '.join(bad)}); pass them per workspace "
+            "through WorkspaceCredentials(storage_options=...) or the storage library's "
+            "credential chain instead"
         )
 
 
@@ -82,8 +84,11 @@ def local_storage(
 def fsspec_storage(
     url: str, local_cache: WorkingSetCache | None = None, **options: Any
 ) -> FsspecStorage:
-    """Factory for any fsspec protocol (``gs``, ``az``, ``memory``, …)."""
-    check_no_secrets(options, "backends.storage.options")
+    """Factory for any fsspec protocol (``gs``, ``az``, ``memory``, …).
+
+    ``options`` may contain per-workspace credentials: :func:`envloom.plugins.build_storage`
+    refuses them in configuration before merging in ``WorkspaceCredentials``.
+    """
     try:
         return FsspecStorage(url, local_cache=local_cache, **options)
     except ImportError as exc:

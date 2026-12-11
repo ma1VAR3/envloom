@@ -7,6 +7,24 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Difficulty model `irt_v1` (`envloom.difficulty.IrtModel`): unit-level IRT with one ability per policy
+  version on a random-walk chain, hierarchical unit priors from features and repo offsets, sign-constrained
+  knob effects, load term, task residual and rollout effect (Gauss–Hermite); composition rules `all`,
+  `fraction`, `opaque`; online updates plus periodic L-BFGS MAP refits with Laplace uncertainty; correlated
+  posterior samples for Thompson sampling; exact JSON state round trip. Unit features and family metadata
+  come from a `UnitInfo` lookup.
+- Per-task discounted Beta fallback and a misfit guard that blends it in when a group's rolling ECE exceeds
+  `difficulty.max_ece`.
+- Workspace-global difficulty prior `difficulty/global_prior.json` (feature weights, family parameters,
+  repo-offset distribution; no per-repo or per-unit data).
+- Calibration metrics, baselines (empirical rate, MoPPS-style Beta, logistic on n) and a time-split replay
+  harness in `envloom.difficulty`.
+- Runtime dependency: `scipy` (L-BFGS refit).
+- `envloom.sim`: synthetic worlds (repos, units with features, ground truth following the difficulty
+  model's structure, optional misspecification) and seeded simulated students with fixed, scheduled or
+  learning-from-training ability curves that return `RolloutResult`s with per-unit outcomes (E-01).
+- `envloom.sim.create_synthetic_workspace`: a ready workspace without Docker or onboarding, backed by the new
+  `synthetic` family (stub tasks, entry point `synthetic`) (E-02).
 - Storage backends: `LocalStorage` (atomic writes) and `FsspecStorage` for any fsspec URL, including
   S3-compatible stores (`envloom[s3]`), with an LRU-bounded local working-set cache for `materialize()`.
 - `SqlCatalog` on SQLAlchemy Core: SQLite (WAL) by default, PostgreSQL via `envloom[postgres]`, shipped
@@ -104,8 +122,30 @@ All notable user-visible changes are documented here. The format follows
 - Installed families are found without a start-up call (entry points load on first lookup).
 - One verifier/oracle contract for all families: `solution/solve.sh` and `tests/verify.py` read
   `ENVLOOM_APP_DIR`, `ENVLOOM_TESTS_DIR` and `ENVLOOM_LOG_DIR` (Harbor paths by default).
+- Per-workspace scoping (docs/17 §2.5): `backends.catalog.table_prefix` and `backends.catalog.db_schema`
+  let many workspaces share one database (scope-aware Alembic migrations, one version table per
+  scope); `WorkspaceCredentials` passes storage and catalog secrets per workspace to
+  `Workspace.init/open(..., credentials=...)` without storing them; `SqlCatalog(password=...,
+  db_schema=..., table_prefix=...)`.
+- Spec for the later difficulty-prior export file, keyed by base model and harness (docs/06 §5.1).
+- `Workspace.difficulty_model()`: an `IrtModel` wired to the workspace (`WorkspaceUnitInfo`: unit
+  features via `Family.unit_features`, composition rule, knob directions and `Literal` knob level order
+  via the family registry), starting from `difficulty/global_prior.json` when present;
+  `Workspace.save_difficulty_prior()` / `load_difficulty_prior()`; `model_updated` events for online
+  updates and refits (`IrtModel(on_report=...)`).
+- `envloom.sim.experiments` (E1 runner: recovery, calibration on unbuilt variants and a held-out repo,
+  prequential tracking of a learning student, all against baselines and ground truth) and
+  `scripts/e1_simulated_students.py` (sweeps); results in `docs/spikes/E1-simulated-students.md`.
+- `envloom.sim.curriculum.run_curriculum`: a stub teacher loop (one Thompson draw per proposal, band
+  selection with nearest-to-band fallback) and the uniform baseline, on a synthetic workspace.
 
 ### Changed
+- Catalog URLs with a password are refused in configuration (it is stored in `envloom.yaml`); pass
+  the password through `WorkspaceCredentials(catalog_options={"password": ...})` or `PGPASSWORD`.
+- Credential-like storage options are refused by `envloom.plugins.build_storage` (configuration)
+  instead of the fsspec factory, so per-workspace credentials can reach the factory.
+- `FsspecStorage` builds its own filesystem instance (`skip_instance_cache`), so workspaces never
+  share fsspec clients or listing caches.
 - testwrite and reconstruct build units through the shared verifier-kit batch runner (the separate
   in-sandbox driver was removed): per-test timeouts derived from the clean run, parallel validation
   containers (`build_workers`), and an optional `max_functions` cap.
@@ -118,7 +158,14 @@ All notable user-visible changes are documented here. The format follows
 - Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
   the direct Anthropic provider remains available.
 
+- Default `difficulty.priors.tau_per_1k_steps` is 1.0 (was 0.05, which pinned every policy version's
+  ability to its first version's); chosen with E1 (docs/spikes/E1-simulated-students.md).
+- Default `difficulty.quadrature_nodes` is 8 (was 16): E1 found no difference between 4 and 32 nodes, and
+  refits and predictions take about half as long.
+
 ### Fixed
+- reconstruct declares `keep_tests_visible` as `harder_up` along its level order (`all → partial → none`);
+  it was `harder_down`, the wrong sign for the difficulty model's ordinal knob encoding.
 - Per-test timeouts in the verifier kit work without `pytest-timeout` (looping mutants no longer
   hold a batch until its total timeout).
 - Copies of read-only working-set trees are writable.

@@ -62,6 +62,9 @@ byte-identical rebuild from seed + LLM cache.
 IRT v1 + Beta fallback + metrics; `envloom.sim` simulated students; replay harness. Embedding requirements E-01–E-04,
 E-22 ([17 §6](17-extensibility-and-embedding.md)).
 **Exit:** E1 results (recovery, calibration, sensitivity); model API used by a stub teacher.
+**Status (2026-12-10):** E1 done ([spike](spikes/E1-simulated-students.md), summary in
+[13 §E1](13-evaluation-plan.md#sim)); the stub teacher (`envloom.sim.curriculum`) uses `Workspace.difficulty_model()`
+on a synthetic workspace. Open: cold refit at 10⁷ unit observations above the 60 s target ([06 §8](06-difficulty-model.md)).
 
 ## Phase 3 — Teacher, sessions, batch generation, runner, calibration
 
