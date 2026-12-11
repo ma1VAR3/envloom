@@ -154,8 +154,10 @@ teacher:                                    # 07
   prefetch: {per_repo: 4, lookahead_steps: 100, max_wait_s: 0}
   diversity: {same_repo: 0.3, same_module: 0.2, unit_overlap: 0.5}
 
-session:
-  snapshot_every: 500
+session:                                    # 08 §1.1, 09 §6.1
+  snapshot_every: 500                       # events between snapshots (also on advance/close)
+  lease_ttl_s: 60                           # single-writer lease; heartbeat every ttl/3 (E-06)
+  budgets: {max_rollouts: null, max_cost_usd: null}   # stop proposing when reached (E-08)
   http: {host: 127.0.0.1, port: 8765, token_env: ENVLOOM_TOKEN}
 
 review: {sample_rate: 0.02}

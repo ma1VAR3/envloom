@@ -70,11 +70,15 @@ ws/
     payload/<unit_id>/            # family-specific payload (patch, fix patch, evidence)
     reports/assets.md|json
   tasks/<task_id>/                # Harbor task directory (content addressed, immutable)
-  sessions/<session_id>/
+  sessions/<session_id>/          # every key write-once (09 §6.1)
+    session.json                  # SessionRecord (identity, seed, config hash)
     config.yaml                   # frozen effective config
-    events.jsonl                  # append-only event log
-    snapshots/<seq>.json          # model + teacher state snapshots
+    context.json                  # the teacher's frozen view (repos, eligible families, archive)
+    global_prior.json             # difficulty prior at creation (if any)
+    events/<first_seq>.jsonl      # append-only event log, one segment per session call
+    snapshots/<next_seq>.json     # model + teacher + session state snapshots
     reports/
+  trajectories/<owner_id>/<rollout_id>.json   # optional stored trajectories (E-11)
   exports/<packet_id>/            # immutable packets
   cache/
     llm/<sha>.json                # LLM record/replay
@@ -88,7 +92,7 @@ ws/
 > `/schemas`). The code is normative for exact types and validators; this section explains intent. If they
 > disagree, fix one of them in the same PR. Field additions made during Phase 0: `RepoProfile.name`,
 > `PolicyAdvanced.parent_version`, `ProposalPayload.policy_version`, `MaterializeFailed.reason`,
-> `VerifierOutput.signals`, `RepoProfile.visibility` (Phase 1); `TestSplit` stores file references (`visible_file`, `hidden_file`) rather than inline lists.
+> `VerifierOutput.signals`, `RepoProfile.visibility` (Phase 1); `RolloutResult.signals`, event `session_id`, `SessionStartedPayload.name/resumed`, `ProposalPayload.eval_probes`, `MaterializedPayload.spec` (Phase 3); `TestSplit` stores file references (`visible_file`, `hidden_file`) rather than inline lists.
 
 ### 4.1 RepoProfile
 ```
@@ -210,14 +214,22 @@ runners, verifiers (`units.json`) and rollout results, so infra failures can be 
 
 ### 4.7 Event log record (JSONL)
 ```
-{ "seq": int, "ts": iso8601, "worker": str|null, "type": <type>, "payload": {...}, "schema_version": int }
+{ "seq": int, "ts": iso8601, "worker": str|null, "session_id": str|null, "type": <type>, "payload": {...},
+  "schema_version": int }
 types:
-  session_started {config_hash, seed, tool_version}
+  session_started {config_hash, seed, tool_version, name?, resumed}
   policy_advanced {policy_version, train_steps_since_prev, metadata}
-  proposal {request_id, n, candidates: [...scored, truncated to top-K + sampled], selected: [variant_id], rng_path}
-  materialized {variant_id, task_id, gates_summary, duration_s}
+  proposal {request_id, n, candidates: [...scored, truncated to top-K + sampled], selected: [variant_id], rng_path,
+            eval_probes: [variant_id]}
+  materialized {variant_id, task_id, gates_summary, duration_s, spec?}   # sessions log the spec
   materialize_failed {variant_id, failed_gates}
   rollout {RolloutResult}
+  rollouts_reported {results: [RolloutResult], duplicates: [rollout_id]}  # one per Session.report call
+  batch_delivered {request_id, requested, tasks: [{task_id, variant_id, group_size, substituted_for?}],
+                   status: "full"|"partial"|"empty"}                     # what next_batch handed out
+  session_state_changed {state: "active"|"paused"|"stopped", reason}
+  budget_exhausted {budget: "max_rollouts"|"max_cost_usd", limit, used}
+  teacher_settings_changed {teacher: {...complete settings}, changed: [key]}
   model_updated {kind: "online"|"refit", metrics}
   holdout_probe_requested {task_ids}
   exploration_adjusted {old_weights, new_weights, reason}
@@ -245,6 +257,6 @@ parameters), `graph.json` (variant graph), `reports/`, `datacard.md`, `LICENSES/
 `repos`, `units`, `variants`, `tasks`, `gate_results`, `sessions`, `observations` (denormalized rollout outcomes
 for fast model fitting: session, policy_version, task_id, unit_id, outcome), `exports`, `export_members`,
 `reviews`, `llm_calls` (index into cache). Phase 1 ships `repos`, `units`, `tasks`, `rollouts` and
-`observations` (migration `0001`); the others arrive with the streams that need them, each as a new Alembic
-revision. The catalog is an **index**; source-of-truth files on disk
+`observations` (migration `0001`); Phase 3 adds `sessions` (identity, unique name, single-writer lease;
+migration `0002`); the others arrive with the streams that need them, each as a new Alembic revision. The catalog is an **index**; source-of-truth files on disk
 (profiles, units.jsonl, events.jsonl) MUST be sufficient to rebuild it (`envloom catalog rebuild`).

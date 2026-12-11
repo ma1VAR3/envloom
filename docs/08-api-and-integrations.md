@@ -79,11 +79,74 @@ ws.import_tasks("path/or/hf-dataset")  # imported family
 ```
 
 `TaskSource` is also a plain Python iterator (`for handle in source:` yields single tasks with the configured group
-size) and exposes `as_torch_dataset()` (an `IterableDataset`) for trainers that expect datasets.
+size) and exposes `as_torch_dataset()` (an `IterableDataset`) for trainers that expect datasets [LATER].
+
+### 1.1 Sessions as built (Phase 3) [DEFAULT]
+
+```python
+sess = ws.session("grpo-01", policy_version="step-0", teacher=factory,  # create or resume (same name)
+                  config={"teacher": {...}, "session": {"budgets": {"max_rollouts": 100_000}}})
+batch = sess.task_source().next_batch(32, timeout=0)   # TaskBatch (a list) with .status
+batch.status        # "full" | "partial" | "empty" | "paused" | "stopped" | "exhausted"
+sess.report(results)                    # RolloutResult list; may be from older policy versions
+sess.advance("step-50", train_steps=50)
+sess.holdout_tasks()                    # eval-only probes (docs/07 §5); report with is_eval_only=True
+sess.status()                           # SessionStatus, schema in schemas/session_status.schema.json
+sess.pause(); sess.resume(); sess.stop()
+sess.update_settings({"band": [0.2, 0.8], "group_size": 16})   # logged event (E-10)
+sess.predict(task_id_or_spec); sess.siblings(task_id, "easier"); sess.snapshot(); sess.close()
+ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from the log
+```
+
+- **Creation and resume.** `ws.session(name, ...)` creates the session if the name is new (then
+  `policy_version` is required) and resumes it otherwise, from storage alone: the latest snapshot plus the log
+  tail ([09 §6](09-reproducibility-and-caching.md#resumability)). `config` (a YAML path or a mapping merged over
+  the workspace config) and `seed` are frozen at creation; on resume they must be omitted or equal. A different
+  `policy_version` on resume is recorded as an `advance` with zero steps. The default seed is derived from the
+  workspace seed and the session name, so two sessions with the same seed and inputs decide identically.
+- **Teacher.** `teacher=` is a factory `(TeacherContext, TeacherConfig) -> Teacher` (contract in
+  `envloom.teacher.base`); pass the same one on resume and replay. The session builds the workspace-backed
+  `TeacherContext`; the teacher's view (training/holdout repos, eligible families per repo, goal, initial
+  archive) is frozen at creation in `sessions/<id>/context.json`, so later repo or asset changes do not alter a
+  running session. The family mix is resolved from `teacher.families_mix` or the goal on every call, so it
+  follows settings changes.
+- **`next_batch(n, timeout=None)`** asks the teacher for `n` tasks and delivers them. Selected specs that are
+  not built are materialized in the background through the workspace's `JobExecutor`; the call waits up to
+  `timeout` seconds (default `teacher.prefetch.max_wait_s`, 0 = never), then substitutes each missing task
+  with the best built candidate (highest teacher score, then the ready buffer, then the archive) and keeps
+  building the original for later. `TaskBatch.status == "empty"` (and the `batch_delivered` event) is the
+  explicit "buffer empty" signal (E-09). When paused, stopped or out of budget the batch is empty with that
+  status and nothing is proposed. Prefetch workers keep `teacher.prefetch.per_repo` ready tasks per training
+  repo x family, using `Teacher.prefetch_targets`.
+- **`TaskHandle`**: `task_id`, `path` (local Harbor directory; for object stores the working-set copy),
+  `ref` (storage key `tasks/<task_id>`), `group_size`, `is_eval_only`, `metadata` (`variant_id`, `repo_id`,
+  `family`, `unit_ids`, `policy_version`, `session_id`, `request_id`, `substituted_for` if substituted).
+- **`report(results)`**: the difficulty model learns first, then `Teacher.observe` sees the usable results.
+  Rollouts with `infra_error` are counted but never learned from (D-18); a result is attributed to its own
+  `policy_version`, however late it arrives (D-19); an already reported `rollout_id` is ignored and counted as
+  a duplicate; an unknown task ID fails the whole call without recording anything. `trajectory_ref` must be
+  `None`, an external URI (`scheme://...`, passed through) or `trajectories/<session_id>/<rollout_id>.json`
+  in workspace storage (E-11, `envloom.session.trajectory_key`). Verifier `signals` travel with each result
+  into the `rollouts_reported` event (E-12). Results are also indexed in the catalog.
+- **Budgets** (`session.budgets.max_rollouts`, `max_cost_usd`, counted over every reported rollout and
+  `usage.cost_usd`): when one is reached the session logs `budget_exhausted` and stops proposing; reports are
+  still accepted (E-08). `pause()`/`resume()` toggle proposing; `stop()` is final.
+- **Single writer.** A session holds a lease in the catalog (E-06, `session.lease_ttl_s`, renewed every third
+  of it by a heartbeat thread). A second writer gets `SessionLeaseError` until the owner closes or its lease
+  expires; a writer that lost its lease is fenced and cannot append. One session object serializes its calls
+  (thread-safe); the HTTP service ([§3](#3-http-service-optional-envloomhttp)) wraps one.
+- **`status()`** returns `SessionStatus` (versioned; E-07): ability of the current version with a 90%
+  interval; predicted (before learning) versus observed mean reward overall and for the current version;
+  completed groups and the zero-variance share; coverage (repos used, units seen, repo and family shares);
+  holdout probes and the train/holdout residual gap; prefetch pending/ready/failed; counters; budgets; log
+  position; lease.
+- **Events.** Every session event carries `session_id` and the log's own `seq`, and is delivered to the
+  workspace's sinks (`ws.subscribe`). `model_updated` events of a session's model are derived and go to the
+  workspace bus only (workspace sequence numbers).
 
 **Asynchrony:** trainers may report results from older policy versions after `advance`; every result carries its
-`policy_version`, and the model attributes it correctly. `next_batch` is non-blocking when the prefetch buffer has
-candidates; otherwise it returns ready archive tasks.
+`policy_version`, and the model attributes it correctly. `next_batch` never blocks on materialization unless asked
+to (`timeout`); missing tasks are substituted by ready ones (§1.1).
 
 **Thread/process safety:** one `Session` object owns state. Multiple trainer workers call it via the HTTP service or
 write per-worker event logs that the session merges ([01 §6](01-architecture.md#6-concurrency-and-process-model)).
