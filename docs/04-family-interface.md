@@ -30,7 +30,7 @@ The normative signatures are the `typing.Protocol`s in
 | `composition(reward_mode) -> CompositionRule` | See §4; built-ins in `envloom/families/composition.py` |
 | `unit_features(unit)` | Inputs to the difficulty prior |
 | `materialize(spec, out_dir, ctx: MaterializeContext) -> MaterializeResult` | On demand, CPU only, deterministic, no LLM (D-23); may drop masked units and return a re-derived spec |
-| `gates() -> Sequence[Gate]` | Family-specific gates added to the common ones ([11](11-quality-and-reports.md)) |
+| `gates() -> Sequence[Gate]` | Family-specific gates added to the common ones ([11](11-quality-and-reports.md)). [DEFAULT, Phase 3] A family without a repo image or verifier (the simulation-only `synthetic` family) sets the optional attribute `common_gates = False`: materialization then runs only its own gates and a determinism check that rematerializes without running a verifier (`envloom.families.base.uses_common_gates`) |
 | `reward_modes()`, `parse_results(dir) -> VerifierOutput` | Supported modes (first = default); reads `units.json` |
 | `neighbors(spec) -> Sequence[Neighbor]`, `describe(spec)` | Variant-graph edges; human-readable text for reports |
 

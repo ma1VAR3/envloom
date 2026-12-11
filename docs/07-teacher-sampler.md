@@ -111,6 +111,10 @@ must not wait. The teacher maintains, per active repo × family, a buffer of `pr
 the drift term). Background workers fill it. If a selected unbuilt spec is not ready within `prefetch.max_wait_s`
 [DEFAULT 0 for training proposals], the teacher substitutes the best ready candidate and keeps building the original
 for later. Specs that fail gates are logged (`materialize_failed`) and their units' compatibility notes updated.
+[DEFAULT, Phase 3] The session does the substitution, from logged state only (the teacher's scored candidates
+that are built, by score, then the ready buffer, then the archive), and fills the buffer from
+`Teacher.prefetch_targets` through the job executor; see [08 §1.1](08-api-and-integrations.md) and
+[09 §6.1](09-reproducibility-and-caching.md#resumability).
 
 ## 8. Batch selection
 
