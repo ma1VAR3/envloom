@@ -18,6 +18,7 @@ from envloom.schemas.profile import TargetProfile
 from envloom.schemas.repo import RepoProfile
 from envloom.schemas.rollout import RolloutResult, RolloutUnit
 from envloom.schemas.task import GateResult, Task
+from envloom.schemas.trajectory import Trajectory
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantOrigin, VariantSpec
 from envloom.schemas.verifier import VerifierOutput
@@ -40,6 +41,7 @@ __all__ = [
     "RolloutUnit",
     "TargetProfile",
     "Task",
+    "Trajectory",
     "Unit",
     "VariantOrigin",
     "VariantSpec",
@@ -63,6 +65,7 @@ _MODELS: dict[str, type[BaseModel]] = {
     "function_index": FunctionIndex,
     "coverage_map": CoverageMap,
     "doc_passage": DocPassage,
+    "trajectory": Trajectory,
 }
 
 
