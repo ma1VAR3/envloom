@@ -19,7 +19,7 @@ explicit scoring, and constrained batch selection. Rationale: a single training 
 noisy, delayed decisions — far too few to train a neural teacher; a model-based bandit is sample-efficient and
 interpretable. Related work: Teacher–Student Curriculum Learning, PAIRED/ACCEL/PLR (environment design), SEC and
 Actor-Curator (bandits for LLM RL), MoPPS, GRESO, online difficulty filtering, Envs-FORGE, SPADE
-([16](16-prior-work-and-archive.md)). A learned teacher trained across many runs' event logs is [LATER] (§10).
+([16](16-prior-work-and-archive.md)). A learned teacher trained across many runs' event logs is [LATER] (§11).
 
 ## 2. Inputs (config `teacher.*`, see [12](12-config-reference.md))
 
@@ -128,7 +128,121 @@ batches are exploration-heavy (higher `explore_floor`, wider band) and spread ac
 automatically as θ's posterior variance shrinks. Optional warm start: `envloom calibrate --anchors` runs a few
 rollouts with a cheap reference profile on anchor variants per repo (tens of rollouts, not thousands).
 
-## 10. Later [LATER]
+## 10. Implementation notes (v1, `envloom.teacher`) [DEFAULT] <a id="implementation"></a>
+
+Choices made when implementing `BanditTeacher` (`envloom.teacher.bandit`); each may be refined with a recorded
+reason.
+
+**Contract.** The teacher is built over a `TeacherContext` (`envloom.teacher.base`) and never touches storage,
+the catalog or sandboxes. Extras beyond the `Teacher` protocol: `drain_adjustments()` returns the
+`exploration_adjusted` payloads for the session to log, `diagnostics()` a JSON status (θ_train, θ_holdout, gap,
+gap rate, exploration multiplier, probe due), `holdout_plan()` the current split. `propose` draws one 63-bit
+seed from the passed `rng`; the posterior draw, search, tie-breaks, probes and the scored-record sample use
+generators derived from it, and `Proposal.rng_path` is `teacher/<seed hex>`. Exposure is counted when a task is
+proposed (one group per selection), so `observe` only feeds the overfitting detector.
+
+**Knob normalization.** Teacher specs always carry every knob of the family's knob schema with defaults filled
+in (`knob_schema().model_validate(knobs).model_dump(mode="json")`, `None` values dropped). Archive and ready
+tasks are matched to generated candidates by the variant ID of their normalized spec, so a task whose spec omits
+defaults (e.g. from `Workspace.sample_specs`) is never proposed twice under two IDs; exposure counts use the
+normalized ID. Filling rather than omitting defaults matters because the difficulty model encodes a missing knob
+as 0, which differs from defaults such as `stated_count=True` ([04 §5](04-family-interface.md#5-knobs)).
+
+**Candidates (§6).** Budget `candidates_per_slot × n`. Archive plus ready tasks of training repos come first
+(only those whose units are all in the current training pool; reuse-capped); if they exceed half the budget, the
+half closest to the band center under the posterior draw is kept. The rest of the budget seeds the subset search:
+one seed per unseen repo (at most half the budget, chosen at random beyond that), then a multinomial over
+repo × family with weight `mix_f(repo) / #repos` (mix renormalized per repo). Seed units are drawn with
+probability ∝ `unit_novelty^m` (`m` = exploration multiplier; only visible units when the family requires
+visible ones). Units of knob-driven kinds (`decoy`) are never searched over. The search
+(`envloom.teacher.search`) moves a draft toward the band center under the posterior draw: too easy → add one of
+6 random compatible units or step a knob harder; too hard → drop a unit or step a knob easier; inside the band →
+stop; at most 8 steps; the step with the closest sampled probability wins (bonus 0.02 each for a new module or
+unit kind) and the search stops when nothing gets closer. `beam_width` (constructor, default 1) keeps that many
+drafts per seed. Knob steps: integers ±1 within the schema's `ge`/`le` (±3 around the default where a bound is
+missing), booleans toggle, `Literal` strings move to the adjacent level; knobs with direction `unknown` and floats
+are not moved. All seeds advance together, so each step is one batched model query.
+
+**Scoring (§3).** `p̃` from one shared draw (`IrtPosteriorSample.pass_probabilities`), `p_mean` and the 90%
+interval from `IrtModel.predict_many` (any `DifficultyModel` works through the per-spec fallbacks).
+`variance` is scaled to `4 p̃ (1 − p̃)` so both objectives lie in [0, 1]; fraction reward modes use
+`min(1, 4 · reward_var)`. Band weight: 1 inside, `exp(−(d/0.1)²)` at distance `d` outside. `Var[p]` comes from the
+90% interval (normal approximation); the information bonus is `κ · Var[p] / 0.25` within the band widened by
+0.15. Cost: 1 for a candidate that must be materialized first, plus 0.05 per extra unit (`cost_weight` defaults
+to 0). Presets: `sft_harvest` uses the band [0.3, 0.9] with the variance objective; `frontier_eval` scores
+`1 − p̃` for candidates whose upper 90% bound of pass@G is at most the band's upper end, without band weight.
+
+**Novelty (§4).** `N = tier × unit_novelty^m`. Tier: reuse (proposed before in this session)
+`reuse / sqrt(1 + exposures)`; unseen repo `new_repo · m`; in module mode a candidate touching an unexposed
+module gets `new_repo · m` too (labelled `new_variant`); otherwise `new_variant`. The candidate kind is
+recomputed from session exposure, so an archive task never proposed in this session is T1/T2, not T0.
+
+**Selection (§8).** Greedy on `score − (1/√n) · Σ_selected penalty`, penalty = `same_repo` (same repo) +
+`same_module` (shared module) + `unit_overlap` × Jaccard(units); the `1/√n` keeps penalties comparable across
+batch sizes. Caps: per-repo count ≤ `max(⌊max_repo_share · N⌋, 1)` minus its count in the window tail, `N =
+min(window, |window| + n)`, applied with ≥ 5 active training repos; per family `⌊(share + 0.1) · N⌋` (at least 1)
+when the mix has several families; the explore floor `⌈explore_floor · n⌉` is met by restricting the last slots
+to T1/T2 candidates. When no candidate satisfies the caps, the family cap, then the repo cap, then the floor are
+relaxed for that slot rather than returning a short batch. Ties go to a random rank from the derived RNG.
+`Proposal.scored` holds the top `2n` by score, the selected ones and `n` random others, sorted by score.
+
+**Prefetch (§7).** `prefetch_targets(n)` fills up to `prefetch.per_repo` minus ready tasks per training repo ×
+family, round-robin from a random start, two search seeds per wanted spec. The band is shifted to
+`σ(logit(band) − Δθ)` with `Δθ` = slope of the recorded ability means (last 8 versions) × `lookahead_steps`/1000,
+clipped to ±1.5 logits. Specs already archived, ready or exposed are skipped. Substituting a ready task for an
+unbuilt selection when `max_wait_s` passes is the session's job.
+
+**Cold start (§9).** `w = clip((sd_θ − 0.2)/0.8, 0, 1)` from the current version's ability sd; the band is
+interpolated toward [0.1, 0.9] and the explore floor toward 0.5 by `w`. Without an `ability` method on the
+model, `w = 0`.
+
+**Holdout and detector (§5).** `envloom.teacher.holdout`. Repo mode when training plus holdout repos number at
+least `min_repos_for_repo_holdout` and at least one repo is marked holdout; otherwise module mode on top of the
+user's holdout repos: per training repo, a module (`Unit.locus.file`) is held out when a hash of
+(seed, repo, module) is below 0.2 (at least the smallest-hash module); repos with fewer than 3 modules, and units
+without a locus, hold out units by the same hash rule. Each decision depends only on that module or unit, so
+adding units never moves others across the split. Probes are due at the first proposal and then whenever
+`holdout.every_steps` trainer steps passed (checked on `advance`); they are placed in `Proposal.eval_probes`
+when `include_eval_probes` is set: `holdout.probes` unit-disjoint variants of held-out units (search from
+`4 × probes` seeds plus archived held-out tasks) closest to the band center by `p_mean`. The **session must not
+pass eval-only results to `DifficultyModel.observe`**: the detector compares probe outcomes with predictions
+that use only the feature prior for held-out units. Per probe round (closed on `advance`, ≥ 8 unit outcomes),
+a MAP fit of a logit offset `δ` (prior N(0, 1)) over unit outcomes against `predict_units` marginals (task
+rewards against `reward_mean` for models without it) gives `θ_holdout = θ_train + δ`, gap `= −δ`. The gap
+slope per 1k steps over the last 4 estimates drives the multiplier `m`: above `gap_tolerance_per_1k` it is
+multiplied by `1 + explore_gain` (at most 3 times), at or below half the tolerance it decays by the same
+factor to 1; each change yields an `exploration_adjusted` payload with weights `{new_repo, unit_novelty_exponent}`.
+
+**Settings and state.** `update_settings` replaces the config and keeps exposure and detector state. `state_dict`
+contains the config, exposure counters, the repo/family window, ability history, probe cadence and the detector,
+and round-trips exactly through JSON.
+
+**Simulation** (`envloom.sim.teaching.run_teacher_loop`, 2026-12-11, seeds 1–3, mean ± sd): 30 proposals × 16
+groups × 8 rollouts per arm (3,840 rollouts), one new policy version per proposal 10 steps apart, student
+`TrainingCurve(θ₀ = −1, gain 2, scale 150)`, `sim_difficulty_model` (default `difficulty:`), default `teacher:`.
+Baselines: uniform random specs (1–5 units, default knobs) and the Phase 2 band stub (8 random candidates per
+slot, one Thompson draw, keep those in the band). "Holdout gap" is the true θ of training repos minus held-out
+repos at the end; "max repo share" the largest repo's share of all proposals.
+
+| world: teacher | zero-variance groups | true p in band | true θ gain | holdout gap | max repo share | units used |
+|---|---|---|---|---|---|---|
+| 6 repos × 40, 1 holdout, transfer 0.5: uniform | 0.506 ± 0.083 | 0.221 ± 0.083 | 1.193 ± 0.125 | 0.130 ± 0.003 | 0.218 ± 0.012 | 200 |
+| … band stub | 0.099 ± 0.013 | 0.730 ± 0.016 | 1.622 ± 0.009 | 0.115 ± 0.000 | 0.342 ± 0.038 | 176 |
+| … **bandit** | **0.078 ± 0.010** | **0.778 ± 0.029** | **1.639 ± 0.006** | 0.117 ± 0.001 | **0.212 ± 0.004** | **200** |
+| hard pool (b0 = 1): uniform | 0.714 ± 0.067 | 0.099 ± 0.026 | 0.817 ± 0.150 | 0.107 ± 0.014 | 0.218 ± 0.012 | 200 |
+| … band stub | 0.146 ± 0.019 | 0.613 ± 0.037 | 1.588 ± 0.014 | 0.117 ± 0.002 | 0.366 ± 0.038 | 167 |
+| … **bandit** | **0.125 ± 0.009** | **0.669 ± 0.024** | **1.607 ± 0.007** | 0.120 ± 0.001 | **0.210 ± 0.005** | **199** |
+| 20 repos × 40, 4 holdout, transfer 0.3: uniform | 0.535 ± 0.052 | 0.199 ± 0.035 | 0.783 ± 0.069 | 0.080 ± 0.005 | 0.083 ± 0.006 | 575 |
+| … band stub | 0.127 ± 0.008 | 0.668 ± 0.015 | 1.214 ± 0.007 | 0.098 ± 0.000 | 0.114 ± 0.010 | 402 |
+| … **bandit** | **0.113 ± 0.017** | **0.713 ± 0.010** | **1.226 ± 0.014** | 0.100 ± 0.000 | **0.071 ± 0.000** | 509 |
+
+The bandit keeps the stub's learning signal (slightly fewer zero-variance groups, slightly more ability gain)
+while spreading proposals evenly over repos and units; the holdout gap is set by the student's transfer, not
+by the teacher, in these worlds. Every arm covers all training repos. Proposal latency (n = 32, 640
+candidates, laptop CPU): ≈ 40 ms (6 repos × 40 units), ≈ 77 ms (20 × 200), ≈ 120 ms (100 × 300). The slow test
+`tests/sim/test_teaching.py` checks the first world.
+
+## 11. Later [LATER]
 
 - **Learned teacher:** train a policy (offline RL / meta-learning) on many sessions' event logs to predict learning
   progress and choose actions; the v1 bandit is both baseline and data collector.
