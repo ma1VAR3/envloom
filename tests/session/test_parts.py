@@ -40,8 +40,10 @@ def test_trajectory_ref_convention() -> None:
     for bad in ("trajectories/s-OTHER/r-1.json", "r-1.json", "/abs/r-1.json"):
         with pytest.raises(EnvloomError, match="trajectory_ref"):
             check_trajectory_ref(bad, "s-ABC", "r-1")
-    with pytest.raises(EnvloomError, match="rollout_id"):
-        trajectory_key("s-ABC", "../x")
+    for bad_id in ("../x", ".hidden", "a@b", "a+b", "x" * 201, ""):
+        with pytest.raises(EnvloomError, match="rollout_id"):
+            trajectory_key("s-ABC", bad_id)
+    assert trajectory_key("s-ABC", "x" * 200).endswith(".json")
 
 
 def test_context_view_of_a_synthetic_workspace(make_ws: WsFactory) -> None:

@@ -16,17 +16,19 @@ __all__ = ["TRAJECTORIES_PREFIX", "check_trajectory_ref", "trajectory_key"]
 #: Storage prefix of workspace-stored trajectories.
 TRAJECTORIES_PREFIX = "trajectories/"
 _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
-_SAFE = re.compile(r"^[A-Za-z0-9._:@+-]+$")
+# Same segment pattern as the runner's shared ``is_trajectory_key`` (switch at integration).
+_SEG = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}"
+_SAFE = re.compile(_SEG)
 
 
 def trajectory_key(owner_id: str, rollout_id: str) -> str:
     """Workspace storage key of a trajectory: ``trajectories/<owner_id>/<rollout_id>.json``.
 
     Raises:
-        EnvloomError: If either ID is empty or contains characters unsafe in a key (``/`` etc.).
+        EnvloomError: If either ID is not a key segment (``[A-Za-z0-9][A-Za-z0-9._:-]{0,199}``).
     """
     for name, value in (("owner_id", owner_id), ("rollout_id", rollout_id)):
-        if not _SAFE.fullmatch(value) or value in {".", ".."}:
+        if not _SAFE.fullmatch(value):
             raise EnvloomError(f"{name} {value!r} cannot be part of a trajectory key")
     return f"{TRAJECTORIES_PREFIX}{owner_id}/{rollout_id}.json"
 
