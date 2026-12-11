@@ -36,6 +36,7 @@ NOT change meaning.
 | Variant spec | `vs-<sha16>` | hash of canonical JSON `{repo_asset_version, family, family_version, sorted unit ids, knobs}` |
 | Task | `t-<sha16>` | hash of the materialized directory tree (sorted paths + file bytes), excluding volatile files |
 | Session | `s-<ulid>` | ULID (time-sortable); the seed is separate |
+| Calibration run | `c-<ulid>` | ULID (time-sortable); [08 §5.4](08-api-and-integrations.md#runner) [DEFAULT] |
 | Export/packet | `p-<name>-<sha12>` | hash of lockfile |
 | Event | `(session_id, seq)` | monotonically increasing per writer |
 
@@ -75,6 +76,8 @@ ws/
     events.jsonl                  # append-only event log
     snapshots/<seq>.json          # model + teacher state snapshots
     reports/
+  calibrations/<run_id>/          # plan.json, result.json (ability, cost, per task), model.json (08 §5.4)
+  trajectories/<owner_id>/<rollout_id>.json   # Trajectory of a rollout run by envloom (08 §5.3, E-11)
   exports/<packet_id>/            # immutable packets
   cache/
     llm/<sha>.json                # LLM record/replay
@@ -185,7 +188,7 @@ RolloutResult:
   infra_error: bool; infra_error_kind: InfraErrorKind | null # D-18: excluded from learning
   usage: {steps: int|null, input_tokens: int|null, output_tokens: int|null, wall_s: float|null, cost_usd: float|null}
   is_eval_only: bool                   # true for held-out probes (not used for gradient)
-  trajectory_ref: str | null           # optional pointer to stored trajectory
+  trajectory_ref: str | null           # optional pointer: trajectories/<owner_id>/<rollout_id>.json or an external URI
   timestamp: datetime; worker_id: str | null
 ```
 

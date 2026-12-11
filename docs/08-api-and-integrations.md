@@ -40,7 +40,8 @@ gen = ws.generate(
     budget_usd=25,
 )
 tasks = gen.wait()  # list of task handles with difficulty estimates; export with ws.export(...)
-ws.estimate_cost(plan="assets")  # dry run (11)
+ws.estimate_cost("calibrate", profile=prof, n_tasks=24, rollouts_per_task=4)  # cost + time (11 §4)
+ws.estimate_cost("session", n_tasks=500)  # materialization time of a planned session
 
 # --- online session (attached to a training run) ---
 sess = ws.session(
@@ -72,8 +73,11 @@ sess.snapshot()
 sess.close()
 
 # --- offline calibration & export ---
-prof = TargetProfile.load("profiles/qwen3-14b-mini-swe.yaml")
-ws.calibrate(profile=prof, preset="frontier_eval", budget_usd=20)  # runs rollouts via runner
+prof = load_target_profile(Path("profiles/qwen3-14b.yaml"))  # envloom.reports.load_target_profile
+job = ws.calibrate(prof, n_tasks=24, rollouts_per_task=4, budget_usd=20)  # JobHandle (§5)
+result = job.wait()  # CalibrationResult as JSON: status, theta_mean/sd, cost, per-task summary
+ws.calibrated_ability(prof.profile_id).prior()  # (mean, sd): cold-start prior (07 §9)
+ws.run_task("t-…", prof, n=2)  # spot-check rollouts on one task -> list[RolloutResult]
 ws.export(spec="exports/eval-v1.yaml")  # -> packet dir (immutable)
 ws.import_tasks("path/or/hf-dataset")  # imported family
 ```
@@ -87,6 +91,27 @@ candidates; otherwise it returns ready archive tasks.
 
 **Thread/process safety:** one `Session` object owns state. Multiple trainer workers call it via the HTTP service or
 write per-worker event logs that the session merges ([01 §6](01-architecture.md#6-concurrency-and-process-model)).
+
+[DEFAULT] `ws.calibrate(profile, *, preset=None, n_tasks=None, rollouts_per_task=None, budget_usd=None,
+sizes=None, families=None, repo_ids=None, design=None, run_id=None, force=False)`: missing values come from the
+`calibration` config section ([12](12-config-reference.md)); a budget is required (argument or
+`calibration.budget_usd`). It refuses to start (`BudgetExceededError`) when the plan's upper estimate exceeds the
+budget or the profile's prices are unknown, unless `force=True`. `design` is any `CalibrationDesign`
+(`select(ws, plan) -> list[VariantSpec]`); the default `AnchorDesign` spreads anchors round-robin over (accepted
+repo, eligible family) pairs and cycles `sizes` units per task, deterministically from the workspace seed. A
+teacher-backed design plugs in there; presets other than `anchors` need such a design. Passing an earlier
+`run_id` resumes that run (rollouts already in the catalog are skipped).
+
+`ws.estimate_cost(plan="calibrate"|"generate"|"session"|"assets", *, profile=None, n_tasks=None,
+rollouts_per_task=None, n_units=0, families=None, budget_usd=None) -> CostEstimate` returns cost **and time**
+(sandbox-hours and wall-clock hours at the configured parallelism) for a planned operation, using the workspace's
+measured rollouts and build times when there are enough ([11 §4.2](11-quality-and-reports.md#cost-dry-run)).
+
+`envloom.introspect.describe(config=None, families=None)` returns machine-readable descriptions of goals,
+families (knobs with directions and allowed values, settings) and every config key: title, help, type, choices,
+bounds, default, JSON Schema and, given a workspace config, the effective value (E-15). Everything is derived
+from the pydantic models (`Field` metadata, attribute docstrings, the comment above a field), so it cannot drift
+from what envloom accepts.
 
 Long-running methods (`onboard`, `build_assets`, `generate`, `calibrate`, `export`) return a `JobHandle`
 ([17 §2.3](17-extensibility-and-embedding.md)). Every event is also published to the configured event sinks
@@ -103,16 +128,21 @@ Commands marked ✓ exist today; the rest land with their phase. Every command t
 ✓ envloom repos [list|show <repo>|accept <repo...>|reject <repo...>|holdout <repo...>|curated]
 ✓ envloom assets build [--family bugfix ...] [--repo ...]
 ✓ envloom tasks [sample --family F --repo R -n N [--units K]|materialize <specs.json[l]>|show <task>]
+✓ envloom tasks run <task> (--profile <yaml> | --agent oracle|nop) [-n N] [--budget-usd X] [--force]
   envloom tasks [list|validate <task>]
 ✓ envloom families [list|config <name> [--schema] [-w ws]]
 ✓ envloom catalog migrate          envloom catalog rebuild
 ✓ envloom report [onboarding|assets|workspace|tasks] [files... | -w ws] [--json] [--out dir]
   envloom report [session <name>|export <packet>|datacard <packet>]
 ✓ envloom cost estimate [--profile ...] [--tasks N --rollouts K] [--units N --family F] [--budget X]
+✓ envloom cost estimate --plan calibrate|generate|session|assets -w ws [--profile ...] [...]   # + time
+✓ envloom describe [goals|families|knobs|config] [--family F] [-w ws] [--schema]   # JSON (E-15)
 ✓ envloom schemas export <dir>     envloom version
   envloom session [create|resume|status|report-file <results.jsonl>|advance <version>|close] --name ...
   envloom serve --session <name> [--host --port]        # HTTP service
-  envloom calibrate --profile <yaml> [--preset ...] [--budget-usd X] [--repos ...]
+✓ envloom calibrate --profile <yaml> [--budget-usd X] [--preset P] [--tasks N] [--rollouts K]
+                    [--family F ...] [--repo R ...] [--run-id ID] [--force]
+✓ envloom calibrations [--profile-id ID]                 # finished runs as JSONL
   envloom generate --profile <yaml> -n N [--band LO HI] [--goal G] [--families ...] [--budget-usd X]
   envloom jobs [list|show <id>|cancel <id>]
   envloom export --spec <yaml>      envloom import <dir|hf-dataset>
@@ -156,11 +186,98 @@ examples under `examples/<trainer>/`.
 
 ## 5. Runner <a id="runner"></a>
 
-Used for offline calibration and gate checks (not for online training). Wraps Harbor (`harbor run` with an
-agent and model per `TargetProfile`; `oracle`/`nop` agents for gates). Pluggable backends via Harbor's
-environment backends (local Docker by default; cloud sandboxes where Harbor supports them). Concurrency limits,
-per-run timeouts, budget enforcement (stop when `budget_usd` would be exceeded by the next batch's estimate),
-and infra-error classification (retry once on infra errors, never count them as failures).
+Used for offline calibration, batch generation and spot checks (not for online training, whose rollouts the
+trainer runs). Requirements: concurrency limits, per-run timeouts, step and context caps, budget enforcement
+(stop when `budget_usd` would be exceeded by the next batch's estimate), infra-error classification (retry once
+on infra errors, never count them as failures), per-rollout token and cost accounting, and a trajectory per
+rollout ([17 §6](17-extensibility-and-embedding.md) E-11, E-13). Keys come only from the environment variable
+named in `llm.providers.<provider>.api_key_env` or from `WorkspaceCredentials(inference_api_keys={provider:
+key})`; they are never written to tasks, logs, events or trajectories.
+
+### 5.1 Harness choice [DEFAULT, Phase 3]
+
+Two `Runner` implementations ship; `runner.harness` selects one ([12](12-config-reference.md)):
+
+- **`builtin` (default): `envloom.runner.agent.AgentRunner`**, envloom's own small agent on any
+  `SandboxBackend`. Chosen as the default because embedders bring their own container runtime (D-27) and only
+  implement `SandboxBackend`; Harbor's agents need Harbor's own environment providers. It also keeps the model
+  call on the host (no key inside a sandbox), gives envloom the trajectory, token and cost data it needs (E-11,
+  E-13), and makes every limit enforceable without patching third-party agents.
+- **`harbor`: `envloom.runner.harbor.HarborRunner`**, Harbor's pre-integrated agents (`mini-swe-agent`,
+  `claude-code`, …) through `harbor run` with `--model`/`--base-url` (spike S1). Kept for comparisons with
+  published Harbor numbers and for agents envloom does not reimplement. It does not write envloom trajectories
+  (its `trajectory_ref` is Harbor's local trial directory) and enforces budgets only between batches.
+
+Calibrated abilities are per **profile** (model + harness): numbers from the two harnesses are not
+interchangeable, so a profile's `agent` field should name the harness it was measured with (`envloom-bash` for
+the built-in one).
+
+### 5.2 The built-in harness [DEFAULT]
+
+One rollout:
+1. **Agent sandbox.** `start` the repository base image (`ctx.repo_image`) with the task's `cpus`/`memory_mb`
+   and the **network off**, then `put` the agent's view of `/app` (emulated base tree + task overlay) and remove
+   the overlay's deletions. This equals building `environment/Dockerfile`, without an image build per task.
+2. **Agent loop** (harness `envloom-bash/1`). The transcript starts with a fixed system prompt and the task's
+   `instruction.md`. Every reply must contain exactly one fenced `bash` block; the command runs as
+   `bash -c <cmd>` in `/app` (a fresh shell per command) with `runner.command_timeout_s`, and the next user
+   message is its exit code and output (head and tail kept within `runner.max_observation_chars`). The loop ends
+   when the model replies `echo ENVLOOM_SUBMIT` (`submitted`), at `limits.max_steps` (else `runner.max_steps`),
+   at the rollout timeout (`min(request, profile limits.timeout_s, task agent timeout)`), when the estimated
+   prompt (characters / 4) leaves fewer than 256 tokens of `limits.max_context_tokens` (`context_limit`; each
+   call's `max_tokens` is also lowered to fit), or after `runner.max_format_errors` consecutive replies without
+   exactly one block. These endings are the agent's and are scored normally. Plain text actions (no native tool
+   calling) work with every OpenAI-compatible endpoint; native tool calling is a later option.
+3. **Verification.** The task's `artifacts` are copied out of the agent sandbox and graded by
+   `envloom.gates.harness.run_task_verifier` in a **separate** verifier sandbox, exactly as the gates do
+   ([11 §1](11-quality-and-reports.md#gates)); `units.json` gives reward, unit outcomes and regressions.
+
+**Infra errors** (`InfraErrorKind`): sandbox start/copy/exec failures keep the backend's kind; provider errors
+after the provider's own HTTP retries are `provider_error`; a verifier without valid `units.json` is
+`missing_output` or `verifier_crash`; a verifier-reported infra error keeps its kind. Such rollouts have
+`reward = null`, are retried once with the same rollout ID (the retry's trajectory replaces the first), and are
+never used for learning. A missing API key or unknown provider is a configuration error, raised before any
+rollout.
+
+**Budget.** A `RolloutBudget` is shared by the rollouts of a run. Calibration checks it before every wave of
+tasks (spend so far + the wave's upper estimate from the cost model must fit) and stops cleanly otherwise
+(`status = "budget_exhausted"`). Inside a rollout the agent stops calling the model once the spend reached the
+limit; that rollout is reported as infra error `other` and is not retried. Per call, the provider-reported cost
+is used when present (OpenRouter), else the profile's or the packaged prices.
+
+**Accounting.** Each rollout's `usage` holds steps, input/output tokens, wall time and cost; one `llm_cost` event
+per rollout carries role `rollout`, tier 0 (the policy under evaluation, not envloom's own LLM use, so no tier
+check and no record/replay cache; [10](10-llm-usage-tiers.md)), the run's total and the budget.
+
+**Concurrency.** `runner.max_concurrency` (bounded by `resources.max_parallel_containers`) rollouts run at once;
+calibration waves hold that many tasks.
+
+### 5.3 Trajectories (E-11) [DEFAULT]
+
+`envloom.schemas.Trajectory` (JSON Schema `schemas/trajectory.schema.json`), written as canonical JSON to
+workspace storage at `trajectories/<owner_id>/<rollout_id>.json` (`trajectory_key()`), where `owner_id` is the
+session ID or the calibration run ID, and referenced by `RolloutResult.trajectory_ref`. Fields: `format`
+(`envloom-trajectory`), `rollout_id`, `owner_id`, `task_id`, `policy_version`, `harness`, `profile_id`,
+`provider`, `model`, `messages` (the full transcript: system prompt, instruction, replies, observations),
+`steps` (per step: index of its reply in `messages`, command, exit code, timeout flag, duration, format error,
+tokens, cost, finish reason), `exit_reason` (`submitted`, `max_steps`, `timeout`, `context_limit`,
+`format_errors`, `budget`, `infra_error`), `usage`, `reward`, `units`, `regressions`, `infra_error_kind`,
+`infra_detail`. Owner and rollout IDs are single path segments (`[A-Za-z0-9][A-Za-z0-9._:-]*`). Token IDs and
+logprobs are not part of the format (they stay with the trainer's sampler). References that do not have this
+key shape (external URIs) are passed through untouched.
+
+### 5.4 Calibration [DEFAULT]
+
+`ws.calibrate` (§1) runs as a job: the design chooses specs; each wave materializes its tasks (gates included;
+failures are listed under `skipped`), checks the budget, runs `rollouts_per_task` rollouts per task with
+deterministic rollout IDs `<run_id>.<task_id>.<k>` and `group_id = <run_id>.<task_id>`, and records the results
+in the catalog under `policy_version = "profile:<profile_id>"`. Then a difficulty model from
+`ws.difficulty_model()` starts a **separate chain** (`advance(version, 0, new_chain=True)`), observes the run's
+usable results, refits, and the profile's ability (posterior mean and sd of θ) is stored with the run. Files:
+`calibrations/<run_id>/plan.json` (`CalibrationPlan`), `result.json` (`CalibrationResult`: status, θ, counts,
+cost, per-task summaries with materialization time) and `model.json` (model state). Run IDs are `c-<ULID>`.
+`ws.calibrated_ability(profile_id)` returns the newest run with an ability; sessions and batch generation start
+a new chain from it with `advance(..., new_chain=True, prior_mean=m, prior_sd=s)` ([07 §9](07-teacher-sampler.md)).
 
 ## 6. Export and import <a id="export"></a>
 

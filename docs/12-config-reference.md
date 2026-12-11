@@ -158,6 +158,22 @@ session:
   snapshot_every: 500
   http: {host: 127.0.0.1, port: 8765, token_env: ENVLOOM_TOKEN}
 
+runner:                                     # rollout runner (08 §5) [DEFAULT, Phase 3]
+  harness: builtin                          # builtin (envloom-bash agent on any SandboxBackend) | harbor
+  max_concurrency: 4                        # rollouts at once (<= resources.max_parallel_containers)
+  max_steps: 50                             # when the profile sets no limits.max_steps
+  command_timeout_s: 180                    # per agent command
+  max_observation_chars: 10000              # command output shown per step (head + tail)
+  max_format_errors: 3                      # consecutive replies without exactly one bash block
+  max_tokens_per_step: 4096                 # max_tokens per model call (lowered near the context cap)
+
+calibration:                                # ws.calibrate / envloom calibrate defaults (08 §5.4)
+  n_tasks: 24
+  rollouts_per_task: 4                      # small groups keep calibration cheap (13 §2)
+  sizes: [1, 2, 4]                          # units per task, cycled over the anchors of each repo/family
+  families: null                            # null: every enabled family eligible for each repo
+  budget_usd: null                          # null: the caller must pass budget_usd
+
 review: {sample_rate: 0.02}
 export: {max_tasks_per_unit: 3, cluster_jaccard: 0.8}
 logging: {level: INFO, wandb: {enabled: false}, mlflow: {enabled: false}}
@@ -174,7 +190,12 @@ catalog_options={"password": ...}))`, or let the libraries find them (AWS creden
 `families.<name>.llm.<role>: {enabled: bool, tier: 1|2|3 (optional)}`; family-independent roles are the
 `onboarding.llm_*` toggles. A call is refused unless its role is enabled and, if a `tier` is given, called at that
 tier. `llm.budget_usd` caps the spend of one client (one command); the pre-call check reserves the worst case
-(prompt estimate + `max_tokens`), so `0` allows replay only.
+(prompt estimate + `max_tokens`), so `0` allows replay only. It covers build-time LLM use only: rollouts of a
+target profile are budgeted per run (`budget_usd` of `calibrate`/`tasks run`, [08 §5](08-api-and-integrations.md#runner)).
+A target profile's `provider` names an `llm.providers` entry (its `base_url` and `api_key_env`); the profile's
+`endpoint` overrides the `base_url`. A profile whose provider is not configured must set `endpoint` and is used
+without a key (e.g. a local inference server). Keys can also be passed per workspace with
+`WorkspaceCredentials(inference_api_keys={"<provider>": key})`.
 
 ## Presets <a id="presets"></a>
 
@@ -191,11 +212,11 @@ tier. `llm.budget_usd` caps the spend of one client (one command); the pre-call 
 
 ```yaml
 profile_id: qwen3-14b@mini-swe-agent
-agent: mini-swe-agent
+agent: mini-swe-agent                       # harness name; `envloom-bash` for the built-in runner
 model: qwen/qwen3-14b                       # provider slug (verify)
 provider: openrouter
 endpoint: https://openrouter.ai/api/v1
-limits: {max_steps: 100, timeout_s: 3600, max_context_tokens: 32768}
+limits: {max_steps: 100, timeout_s: 3600, max_context_tokens: 32768}   # enforced by the runner (08 §5.2)
 sampling: null
 pricing: {input_per_mtok: null, output_per_mtok: null}   # fill after Q-04
 ```
