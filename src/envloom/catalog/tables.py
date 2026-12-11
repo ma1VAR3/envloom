@@ -40,6 +40,7 @@ __all__ = [
     "observations",
     "repos",
     "rollouts",
+    "sessions",
     "tasks",
     "units",
 ]
@@ -68,6 +69,7 @@ class CatalogTables:
     tasks: Table
     rollouts: Table
     observations: Table
+    sessions: Table
 
     @property
     def version_table(self) -> str:
@@ -171,6 +173,19 @@ def make_tables(prefix: str = "", schema: str | None = None) -> CatalogTables:
         Index(f"{p}ix_observations_unit_id", "unit_id"),
         Index(f"{p}ix_observations_policy_version", "policy_version"),
     )
+    # Online sessions and their single-writer lease (docs/17 §6 E-05, E-06; migration 0002).
+    sessions_t = Table(
+        f"{p}sessions",
+        md,
+        Column("session_id", String(32), primary_key=True),
+        Column("name", String(200), nullable=False, unique=True),
+        Column("status", String(16), nullable=False),
+        Column("created_at", DateTime(timezone=True), nullable=False),
+        Column("lease_holder", String(256), nullable=True),
+        Column("lease_expires_at", DateTime(timezone=True), nullable=True),
+        Column("heartbeat_at", DateTime(timezone=True), nullable=True),
+        Column("record", Text, nullable=False),
+    )
     return CatalogTables(
         prefix=prefix,
         schema=schema,
@@ -180,6 +195,7 @@ def make_tables(prefix: str = "", schema: str | None = None) -> CatalogTables:
         tasks=tasks_t,
         rollouts=rollouts_t,
         observations=observations_t,
+        sessions=sessions_t,
     )
 
 
@@ -190,3 +206,4 @@ units = _DEFAULT.units
 tasks = _DEFAULT.tasks
 rollouts = _DEFAULT.rollouts
 observations = _DEFAULT.observations
+sessions = _DEFAULT.sessions

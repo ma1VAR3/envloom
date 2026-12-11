@@ -31,6 +31,7 @@ __all__ = [
     "OnboardingThresholds",
     "ResourcesConfig",
     "ReviewConfig",
+    "SessionBudgets",
     "SessionConfig",
     "TeacherConfig",
 ]
@@ -334,10 +335,23 @@ class HttpConfig(Record):
     token_env: str = "ENVLOOM_TOKEN"
 
 
+class SessionBudgets(Record):
+    """Session budgets (``docs/17`` §6 E-08); ``None`` means unlimited."""
+
+    max_rollouts: int | None = Field(default=None, ge=0)
+    """Stop proposing once this many rollouts were reported (all kinds, including infra errors)."""
+    max_cost_usd: float | None = Field(default=None, ge=0)
+    """Stop proposing once the reported ``usage.cost_usd`` adds up to this."""
+
+
 class SessionConfig(Record):
-    """Online session settings."""
+    """Online session settings (``docs/08`` §1, ``docs/09`` §6)."""
 
     snapshot_every: int = Field(default=500, ge=1)
+    """Write a snapshot after this many events (and on ``advance``/``close``)."""
+    lease_ttl_s: float = Field(default=60.0, gt=0)
+    """Lifetime of the single-writer lease; a heartbeat renews it every ``lease_ttl_s / 3``."""
+    budgets: SessionBudgets = Field(default_factory=SessionBudgets)
     http: HttpConfig = Field(default_factory=HttpConfig)
 
 

@@ -1,16 +1,28 @@
 """Teacher interface (``docs/07-teacher-sampler.md``, D-08, D-09)."""
 
+from collections.abc import Mapping, Sequence
 from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, JsonValue
 
+from envloom.config.models import TeacherConfig
 from envloom.difficulty.base import DifficultyModel
+from envloom.families.base import Family
 from envloom.schemas._base import Record
 from envloom.schemas.events import CandidateRecord
+from envloom.schemas.rollout import RolloutResult
+from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantSpec
 
-__all__ = ["Candidate", "CandidateKind", "Proposal", "ProposalRequest", "Teacher"]
+__all__ = [
+    "Candidate",
+    "CandidateKind",
+    "Proposal",
+    "ProposalRequest",
+    "Teacher",
+    "TeacherContext",
+]
 
 #: Novelty tier of a candidate (``docs/07`` §4).
 CandidateKind = Literal["reuse", "new_variant", "new_repo"]
@@ -47,11 +59,91 @@ class Proposal(Record):
 
 
 @runtime_checkable
+class TeacherContext(Protocol):
+    """Read-only view of the workspace and session that a teacher proposes from (``docs/07`` §6).
+
+    The session builds it; the teacher never touches storage, the catalog or sandboxes itself. All
+    sequences are returned in a deterministic (sorted) order.
+    """
+
+    def training_repos(self) -> Sequence[str]:
+        """Accepted repos of the session that are not user-marked holdout repos."""
+        ...
+
+    def holdout_repos(self) -> Sequence[str]:
+        """Accepted repos the user marked as holdout (never proposed for training)."""
+        ...
+
+    def families(self, repo_id: str) -> Sequence[str]:
+        """Families enabled for the session (``families_mix`` or goal) and eligible for the repo."""
+        ...
+
+    def family(self, name: str) -> Family:
+        """The family plugin (constraints, knobs, neighbors, unit features)."""
+        ...
+
+    def family_mix(self) -> Mapping[str, float]:
+        """Target family shares, resolved from ``teacher.families_mix`` or the goal; sums to 1."""
+        ...
+
+    def units(self, repo_id: str, family: str) -> Sequence[Unit]:
+        """Validated units of the repo's current asset version for the family."""
+        ...
+
+    def archive(self) -> Sequence[Candidate]:
+        """Materialized, gate-passing tasks (``kind="reuse"``, ``task_id`` set)."""
+        ...
+
+    def ready(self) -> Sequence[Candidate]:
+        """Prefetched, validated variants not yet proposed (``task_id`` set)."""
+        ...
+
+
+@runtime_checkable
 class Teacher(Protocol):
-    """Chooses and creates tasks at the policy's learning frontier."""
+    """Chooses and creates tasks at the policy's learning frontier (``docs/07``).
+
+    Lifecycle: the session calls :meth:`propose` per ``next_batch``, :meth:`observe` per
+    ``report``, :meth:`advance` per ``advance``, and :meth:`prefetch_targets` from its prefetch
+    workers. Exposure/coverage statistics and the overfitting detector live in the teacher's state,
+    which :meth:`state_dict` snapshots (``docs/09``).
+    """
 
     def propose(
         self, request: ProposalRequest, model: DifficultyModel, rng: np.random.Generator
     ) -> Proposal:
-        """Select a batch. Must be a pure function of (state, request, model state, rng)."""
+        """Select a batch and record it in the teacher's exposure state.
+
+        Must be a pure function of (teacher state, context contents, request, model state, rng),
+        so replaying the event log reproduces every decision.
+        """
+        ...
+
+    def prefetch_targets(
+        self, n: int, model: DifficultyModel, rng: np.random.Generator
+    ) -> list[VariantSpec]:
+        """Unbuilt specs worth materializing ahead of time (``docs/07`` §7).
+
+        Aimed at the frontier ``prefetch.lookahead_steps`` ahead. Must not change exposure state.
+        """
+        ...
+
+    def observe(self, results: Sequence[RolloutResult], model: DifficultyModel) -> None:
+        """Update coverage and the overfitting detector after a report (model already updated)."""
+        ...
+
+    def advance(self, policy_version: str, train_steps: int, model: DifficultyModel) -> None:
+        """React to a new policy version (holdout cadence, exploration adjustment)."""
+        ...
+
+    def update_settings(self, config: TeacherConfig) -> None:
+        """Apply new teacher settings mid-session (E-10); the session logs the change."""
+        ...
+
+    def state_dict(self) -> dict[str, JsonValue]:
+        """JSON-serializable state; round-trips through :meth:`load_state_dict`."""
+        ...
+
+    def load_state_dict(self, state: Mapping[str, JsonValue]) -> None:
+        """Restore state produced by :meth:`state_dict`."""
         ...

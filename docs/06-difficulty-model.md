@@ -81,6 +81,9 @@ prior; versions within one training run form a random-walk chain. A user MAY dec
   likelihood; for opaque tasks the reward is the observation.
 - Rollouts with `infra_error` are **excluded** ([D-18](00-vision-and-decisions.md#d-18)).
 - Eval-only probes (`is_eval_only`) are used like any other observation (they are the cleanest data).
+  **Phase 3 deviation [DEFAULT, to settle at teacher integration]:** online sessions currently do *not* pass
+  eval-only results to the model (`envloom.session.engine.LEARN_FROM_EVAL_ONLY = False`), because the teacher's
+  overfitting detector compares probe outcomes with feature-prior predictions for held-out units.
 
 ## 3. Inference
 

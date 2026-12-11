@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from envloom.cli import app
 from envloom.difficulty import DifficultyModel, FitReport, PosteriorSample, Prediction
+from envloom.errors import EnvloomError
 from envloom.schemas import RolloutResult, VariantSpec
 from envloom.session import TaskHandle, TaskSource
 from envloom.workspace import Workspace
@@ -66,13 +67,10 @@ def test_protocols_are_implementable() -> None:
     assert source.next_batch(4) == [handle]
 
 
-def test_workspace_methods_are_explicit_stubs(tmp_path: Path) -> None:
+def test_sessions_fail_clearly_on_an_empty_workspace(tmp_path: Path) -> None:
     cfg = {"resources": {"local_cache_dir": str(tmp_path / "cache")}}
-    with (
-        Workspace.init(tmp_path / "ws", config=cfg) as ws,
-        pytest.raises(NotImplementedError, match="Phase 3"),
-    ):
-        ws.session("s", policy_version="step-0")
+    with Workspace.init(tmp_path / "ws", config=cfg) as ws, pytest.raises(EnvloomError):
+        ws.session("s", policy_version="step-0")  # no teacher passed, nothing accepted
 
 
 def test_cli_schemas_export(tmp_path: Path) -> None:

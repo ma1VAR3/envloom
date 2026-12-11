@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from envloom.errors import EnvloomError
+from envloom.families.base import uses_common_gates
 from envloom.families.registry import get_family
 from envloom.ids import canonical_json, make_task_id
 from envloom.schemas.variant import VariantSpec
@@ -166,3 +167,14 @@ def test_build_assets_needs_a_world(tmp_path: Path, world: SimWorld) -> None:
         ws.catalog.upsert_repo(world.repos[0])
         with pytest.raises(EnvloomError, match="world is not set"):
             build_family_assets(ws, [SYNTHETIC_FAMILY])
+
+
+def test_materialize_with_gates_opts_out_of_common_gates(synthetic_ws: Workspace) -> None:
+    """The synthetic family has no repo image: only a verifier-free determinism check runs."""
+    assert not uses_common_gates(SyntheticFamily())
+    repo_id = synthetic_ws.catalog.list_repos(status="accepted")[0].repo_id
+    (spec,) = synthetic_ws.sample_specs(SYNTHETIC_FAMILY, repo_id, n=1, units_per_task=2)
+    task = synthetic_ws.materialize(spec)  # run_gates=True, check_determinism=True
+    assert task.status == "valid"
+    assert [(g.name, g.passed) for g in task.gates] == [("determinism", True)]
+    assert task.task_id == stub_task_id(spec)

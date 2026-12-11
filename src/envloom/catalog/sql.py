@@ -7,6 +7,7 @@ chunked statements so pools of 10^5 to 10^6 units load quickly.
 
 import logging
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -18,10 +19,11 @@ from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 from sqlalchemy.pool import StaticPool
 
 from envloom.catalog.tables import CatalogTables, make_tables
-from envloom.errors import ConfigError, NotFoundError
+from envloom.errors import ConfigError, NotFoundError, SessionError, SessionLeaseError
 from envloom.schemas.repo import RepoProfile, RepoStatus
 from envloom.schemas.rollout import RolloutResult
-from envloom.schemas.task import Task
+from envloom.schemas.session import SessionRecord
+from envloom.schemas.task import Task, TaskStatus
 from envloom.schemas.unit import Unit, UnitStatus
 
 __all__ = ["SqlCatalog", "expand_catalog_url"]
@@ -300,6 +302,148 @@ class SqlCatalog:
             record = conn.execute(query).scalar_one_or_none()
         return None if record is None else Task.model_validate_json(record)
 
+    def list_tasks(self, *, status: TaskStatus | None = None) -> list[Task]:
+        """Materialized tasks, optionally filtered by status, sorted by ``task_id``."""
+        query = sa.select(self._t.tasks.c.record).order_by(self._t.tasks.c.task_id)
+        if status is not None:
+            query = query.where(self._t.tasks.c.status == status)
+        with self._engine.connect() as conn:
+            return [Task.model_validate_json(r) for r in conn.execute(query).scalars()]
+
+    # --- sessions and leases (docs/17 §6 E-05, E-06) ---
+    def create_session(self, record: SessionRecord) -> None:
+        """Index a new session.
+
+        Raises:
+            SessionError: If a session with the same name exists.
+        """
+        t = self._t.sessions
+        with self._engine.begin() as conn:
+            taken = conn.execute(
+                sa.select(t.c.session_id).where(t.c.name == record.name)
+            ).scalar_one_or_none()
+            if taken is not None:
+                raise SessionError(f"a session named {record.name!r} already exists ({taken})")
+            conn.execute(
+                sa.insert(t).values(
+                    session_id=record.session_id,
+                    name=record.name,
+                    status="open",
+                    created_at=record.created_at,
+                    record=record.model_dump_json(),
+                )
+            )
+
+    def find_session(self, name: str) -> SessionRecord | None:
+        """The session called ``name``, if any."""
+        t = self._t.sessions
+        with self._engine.connect() as conn:
+            record = conn.execute(
+                sa.select(t.c.record).where(t.c.name == name)
+            ).scalar_one_or_none()
+        return None if record is None else SessionRecord.model_validate_json(record)
+
+    def list_sessions(self) -> list[SessionRecord]:
+        """All sessions, sorted by name."""
+        t = self._t.sessions
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.select(t.c.record).order_by(t.c.name)).scalars()
+            return [SessionRecord.model_validate_json(r) for r in rows]
+
+    def set_session_status(self, session_id: str, status: str) -> None:
+        """Record a session's lifecycle status (``open``, ``closed``, ...)."""
+        t = self._t.sessions
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(t).where(t.c.session_id == session_id).values(status=status)
+            )
+            if result.rowcount == 0:
+                raise NotFoundError(f"unknown session {session_id!r}")
+
+    def acquire_session_lease(self, session_id: str, holder: str, ttl_s: float) -> datetime:
+        """Take the lease if it is free, expired or already ours; returns its expiry (UTC).
+
+        Raises:
+            SessionLeaseError: If another holder has an unexpired lease.
+            NotFoundError: If the session is unknown.
+        """
+        t = self._t.sessions
+        now = datetime.now(UTC)
+        expires = now + timedelta(seconds=ttl_s)
+        with self._engine.begin() as conn:
+            # One conditional UPDATE: atomic on every SQL database, so two writers never both win.
+            result = conn.execute(
+                sa.update(t)
+                .where(t.c.session_id == session_id)
+                .where(
+                    sa.or_(
+                        t.c.lease_holder.is_(None),
+                        t.c.lease_holder == holder,
+                        t.c.lease_expires_at < now,
+                    )
+                )
+                .values(lease_holder=holder, lease_expires_at=expires, heartbeat_at=now)
+            )
+            if result.rowcount == 1:
+                return expires
+            row = conn.execute(
+                sa.select(t.c.lease_holder, t.c.lease_expires_at).where(
+                    t.c.session_id == session_id
+                )
+            ).one_or_none()
+        if row is None:
+            raise NotFoundError(f"unknown session {session_id!r}")
+        until = _aware(row[1])
+        when = until.isoformat() if until else "?"
+        raise SessionLeaseError(
+            f"session {session_id} is held by {row[0]!r} until {when}; close it there, or wait "
+            "until the lease expires"
+        )
+
+    def renew_session_lease(self, session_id: str, holder: str, ttl_s: float) -> datetime:
+        """Extend ``holder``'s lease (heartbeat); returns the new expiry.
+
+        Raises:
+            SessionLeaseError: If ``holder`` does not hold the lease any more.
+        """
+        t = self._t.sessions
+        now = datetime.now(UTC)
+        expires = now + timedelta(seconds=ttl_s)
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(t)
+                .where(t.c.session_id == session_id)
+                .where(t.c.lease_holder == holder)
+                .values(lease_expires_at=expires, heartbeat_at=now)
+            )
+        if result.rowcount != 1:
+            raise SessionLeaseError(f"lost the lease of session {session_id} ({holder!r})")
+        return expires
+
+    def release_session_lease(self, session_id: str, holder: str) -> None:
+        """Give the lease up (no effect if ``holder`` does not hold it)."""
+        t = self._t.sessions
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(t)
+                .where(t.c.session_id == session_id)
+                .where(t.c.lease_holder == holder)
+                .values(lease_holder=None, lease_expires_at=None)
+            )
+
+    def session_lease(self, session_id: str) -> tuple[str | None, datetime | None]:
+        """Current ``(holder, expires_at)`` of a session's lease."""
+        t = self._t.sessions
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.select(t.c.lease_holder, t.c.lease_expires_at).where(
+                    t.c.session_id == session_id
+                )
+            ).one_or_none()
+        if row is None:
+            raise NotFoundError(f"unknown session {session_id!r}")
+        return (None if row[0] is None else str(row[0])), _aware(row[1])
+
     # --- observations ---
     def add_rollouts(self, results: Sequence[RolloutResult]) -> None:
         """Append rollout results; a ``rollout_id`` already stored (or repeated) is ignored."""
@@ -390,6 +534,13 @@ class SqlCatalog:
         with self._engine.connect() as conn:
             for pv, tid, uid, outcome in conn.execute(query):
                 yield str(pv), str(tid), str(uid), str(outcome)
+
+
+def _aware(value: object) -> datetime | None:
+    # SQLite returns naive datetimes; every timestamp envloom writes is UTC.
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:

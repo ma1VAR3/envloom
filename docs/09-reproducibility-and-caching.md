@@ -22,7 +22,9 @@ seed(scope...) = int.from_bytes(SHA256(global_seed || "/" || "/".join(scope))[:8
 rng(scope...)  = numpy.random.Generator(PCG64(seed(scope...)))
 ```
 Scopes are stable strings, e.g. `("onboard", repo_id, "split")`, `("assets", repo_id, "bugfix", "mutate", fn_qualname)`,
-`("materialize", variant_id)`, `("teacher", session_id, "proposal", seq)`. Adding a repo or a unit therefore never
+`("materialize", variant_id)`, `("teacher", "proposal", k)` with the session seed as `global_seed` and `k` the
+proposal's index [DEFAULT, Phase 3: the session ID is not part of the scope, so two sessions with the same seed
+and inputs decide identically]. Adding a repo or a unit therefore never
 changes randomness elsewhere. Python's global `random`, `hash()` randomization and dict ordering MUST NOT influence
 outputs (use sorted iteration; set `PYTHONHASHSEED=0` in subprocesses).
 
@@ -60,3 +62,44 @@ packets embed these.
   `session.snapshot_every` events [DEFAULT 500] and on `advance`/`close`.
 - `envloom replay --session X` rebuilds model and teacher state from the log and checks every recorded decision
   matches (a CI test does this on fixture logs).
+
+### 6.1 Session event log, snapshots and replay [DEFAULT, Phase 3]
+
+Keys under `sessions/<session_id>/` (all **write-once**, so they work on object stores without rename or
+append, E-22):
+
+| Key | Content |
+|---|---|
+| `session.json` | `SessionRecord`: ID, name, seed, initial policy version, config hash, tool version |
+| `config.yaml` | Frozen effective configuration (hash in `session_started`) |
+| `context.json` | The teacher's frozen view: training/holdout repos, eligible families per repo, goal, initial archive, a digest of each unit pool |
+| `global_prior.json` | Copy of the workspace difficulty prior at creation (so a later prior export cannot change replay) |
+| `events/<first_seq>.jsonl` | Log **segments**: every public session call that changed state writes exactly one segment (canonical JSON lines) before it returns |
+| `snapshots/<next_seq>.json` | State after every event with `seq < next_seq`: difficulty model `state_dict`, teacher `state_dict`, session bookkeeping |
+
+The catalog row (`sessions` table, migration 0002) is the commit point of creation and holds the lease.
+
+- **Engine.** Session state changes only by applying logged events to a deterministic engine
+  (`envloom.session.engine`). Primary events: `policy_advanced`, `proposal`, `batch_delivered`, `materialized` /
+  `materialize_failed` (with the spec), `rollouts_reported` (one per `report` call: batch boundaries matter to the
+  online update), `holdout_probe_requested`, `teacher_settings_changed`, `session_state_changed`. Derived,
+  informational events (`session_started`, `budget_exhausted`, `snapshot`, `exploration_adjusted`) change
+  nothing when applied. `exploration_adjusted` events are drained from the teacher after the call that caused
+  them; replay drains the teacher the same way and discards the result (the teacher state check covers it).
+- **Background work never leaks timing into decisions.** A prefetch or selected-spec build that finishes is
+  invisible until the session ingests it at the start of its next call and logs `materialized`. Readiness,
+  substitutions, the archive and the ready buffer are therefore functions of the log prefix. Units come from the
+  catalog (content-addressed); a changed pool digest is logged as a warning.
+- **No RNG positions.** Every decision RNG is derived from the session seed and a scope naming the decision
+  (`("teacher", "proposal", k)`, `("teacher", "prefetch", next_seq)`), so snapshots store none.
+- **Resume** (E-05): take the lease, load the latest snapshot, apply the segments after it (recomputing and
+  checking every proposal and delivery on the way), then log `session_started` with `resumed: true`. A crash
+  loses at most the call in progress, whose result never reached the caller; the trainer repeats it.
+- **Replay** (`ws.replay_session(name, teacher=..., until_seq=None)`): start from the frozen files without a
+  snapshot, apply every event, recompute each `proposal` (teacher with the same RNG scope) and `batch_delivered`
+  (substitution rule) and compare canonical JSON; a difference raises `ReplayMismatchError`. The report includes
+  a digest of the final model, teacher and session state, equal to the live session's. Read-only; no lease.
+- The teacher contract makes this possible: `propose` is a pure function of (teacher state, context, request,
+  model state, rng), `prefetch_targets` does not change state, and `state_dict` round-trips exactly.
+- [LATER] Compacting segments into one object per snapshot interval; per-worker logs merged on load
+  ([01 §6](01-architecture.md#6-concurrency-and-process-model)).

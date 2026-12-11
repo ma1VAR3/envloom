@@ -7,6 +7,26 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Online sessions (`Workspace.session(name, policy_version=..., teacher=...)`, `envloom.session`): create or
+  resume by name; `next_batch(n, timeout)` returns a `TaskBatch` with an explicit status (`empty` when nothing
+  is ready, `paused`, `stopped`, `exhausted`); `report` (late results attributed to their policy version, infra
+  errors excluded, duplicates ignored), `advance`, `predict`, `siblings`, `holdout_tasks` (eval-only probes),
+  versioned `status()` (`schemas/session_status.schema.json`), `pause`/`resume`/`stop`, budgets
+  (`session.budgets.max_rollouts`, `max_cost_usd`), `update_settings` for teacher settings, `snapshot`, `close`.
+- Session event log as write-once segments plus write-once snapshots in workspace storage: sessions resume
+  after a crash from storage alone (also on object stores without rename), and `Workspace.replay_session`
+  recomputes every proposal and delivery from the log. New event types `batch_delivered`, `rollouts_reported`,
+  `session_state_changed`, `budget_exhausted`, `teacher_settings_changed`; every event carries `session_id`.
+- Single-writer session lease in the catalog (migration `0002`, `sessions` table; `session.lease_ttl_s`).
+- Background prefetch of variants through the job executor with substitution of selected specs that are not
+  ready yet.
+- Optional teacher hooks: `drain_adjustments()` results are logged as `exploration_adjusted` events and
+  `diagnostics()` appears as `SessionStatus.teacher`. Materialized held-out probe tasks are listed in the
+  teacher's archive; eval-only results feed the teacher but not (yet) the difficulty model.
+- `RolloutResult.signals` (verifier signals, carried into `rollouts_reported`) and the `trajectory_ref`
+  convention `trajectories/<owner_id>/<rollout_id>.json` (`envloom.session.trajectory_key`).
+- Families can opt out of the common gates (`common_gates = False`); the `synthetic` family does, so
+  `ws.materialize` works on synthetic workspaces with gates on.
 - Difficulty model `irt_v1` (`envloom.difficulty.IrtModel`): unit-level IRT with one ability per policy
   version on a random-walk chain, hierarchical unit priors from features and repo offsets, sign-constrained
   knob effects, load term, task residual and rollout effect (Gauss–Hermite); composition rules `all`,
@@ -140,6 +160,10 @@ All notable user-visible changes are documented here. The format follows
   selection with nearest-to-band fallback) and the uniform baseline, on a synthetic workspace.
 
 ### Changed
+- `Session` protocol: `snapshot()` returns a storage key; new `holdout_tasks`, `status`, `pause`, `resume`,
+  `stop`, `update_settings`. `TaskHandle` gains `ref` (storage key of the task directory).
+  `Workspace.session` takes `teacher=` and `holder=`, and `policy_version` only when creating.
+- Teacher RNG scopes no longer include the session ID: `("teacher", "proposal", k)` with the session seed.
 - Catalog URLs with a password are refused in configuration (it is stored in `envloom.yaml`); pass
   the password through `WorkspaceCredentials(catalog_options={"password": ...})` or `PGPASSWORD`.
 - Credential-like storage options are refused by `envloom.plugins.build_storage` (configuration)
