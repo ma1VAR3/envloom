@@ -122,8 +122,9 @@ for learning a teacher later.
 
 ## 9. Cold start
 
-No observations yet: θ prior from the target profile (if an offline calibration exists for that model) or the
-population prior; unit priors from the workspace-global feature model ([06 §5](06-difficulty-model.md)). The first
+No observations yet: θ prior from the target profile (if an offline calibration exists for that model:
+`ws.calibrated_ability(profile_id).prior()`, used as `advance(..., new_chain=True, prior_mean=, prior_sd=)`,
+[08 §5.4](08-api-and-integrations.md#runner)) or the population prior; unit priors from the workspace-global feature model ([06 §5](06-difficulty-model.md)). The first
 batches are exploration-heavy (higher `explore_floor`, wider band) and spread across repos; the band narrows
 automatically as θ's posterior variance shrinks. Optional warm start: `envloom calibrate --anchors` runs a few
 rollouts with a cheap reference profile on anchor variants per repo (tens of rollouts, not thousands).

@@ -50,6 +50,11 @@ correlated errors (verify availability).
   cache with its tier and role.
 - Reports state which tiers/roles were used, call counts and cost; data cards list them.
 - Reward code paths are statically checked in tests to make no LLM calls unless Tier 3 is enabled for that family.
+- [DEFAULT] **Rollouts are not tiered.** Calls of the model *under evaluation* during offline rollouts
+  (calibration, batch generation, `envloom tasks run`) go through `envloom.llm.rollout` with role `rollout` and
+  tier 0: they are not envloom's own LLM use, are not cached (a replayed transcript would not measure the
+  model; the trajectory is the record) and are budgeted per run, not by `llm.budget_usd`. Each rollout emits
+  one `llm_cost` event with role `rollout` ([08 §5](08-api-and-integrations.md#runner)).
 
 ## 4. "More LLM" configuration (offered as a preset)
 
