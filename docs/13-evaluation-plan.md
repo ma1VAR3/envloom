@@ -105,6 +105,20 @@ log loss, Brier, ECE vs baselines (per-n average; logistic on n; per-task Beta).
 composition beats baselines on held-out variants and gives usable predictions (ECE ≤ 0.1) on a held-out repo after
 ≤ 16 observations from it.
 
+**Prepared (2026-12-24), not yet run.** `scripts/e2_unbuilt_variants.py` (`plan` | `run` | `evaluate` | `fake`):
+the design draws `--per-repo` (default 40) bugfix variants per repository with unit counts cycling through 1, 2,
+3, 4, 6, 8, 12 (smaller where the pool is short) and one or two knob moves on every second variant, interleaved
+across repositories; each profile runs it as one `ws.calibrate` run (resumable, budget split evenly, a wave starts
+only if its upper estimate fits). `evaluate` replays the catalog rollouts: held-out variants = a seeded 25% of the
+training repositories' variants; held-out repository = its rollouts scored from the feature prior alone and after
+its first 16 observations (4 tasks x 4 rollouts); predictors: IRT (one new chain per profile, no global prior) vs
+per-n average, logistic on n and per-task Beta. Example profiles: `scripts/e2_profiles.example.json`
+(qwen/qwen3-14b and anthropic/claude-haiku-5.5 via OpenRouter). Estimated cost of the default plan (960
+rollouts): $3.8 (low, smoke-test token use) to $167 (high, 50 steps x 30K-token prompts), so run it with
+`--budget-usd 40`. The `fake` mode ran the whole pipeline free on two copies of minilib (168 rollouts, ~2 min);
+its scripted outcomes depend on a hash of the task text, not on units, so its metrics only show that the
+pipeline works.
+
 ### E3 — Stand-in checkpoint ladder session (≈ $30–60)
 Run an online session where `advance` moves through the stand-in ladder (each "version" serves a fixed number of
 proposals). The "trainer" is our runner. Compare with uniform sampling and a MoPPS-style baseline at equal rollout

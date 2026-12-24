@@ -74,6 +74,17 @@ family mix; sessions with event log, snapshots, replay; prefetch workers; runner
 ([17 §6](17-extensibility-and-embedding.md)).
 **Exit:** E2 completed; a full online session runs end to end with our runner acting as the trainer; batch
 generation returns N in-band tasks for a fixed profile within budget; replay reproduces all decisions.
+**Status (2026-12-24):** built: `BanditTeacher` wired into sessions by default, sessions (event log, snapshots,
+leases, replay, budgets, pause/resume/stop), the built-in runner, `calibrate` (anchor and teacher designs),
+`generate`, runner-driven sessions (`envloom.session.driver`), the HTTP service (`envloom serve`, `envloom[http]`)
+and the session CLI; E-05–E-15 done ([17 §6](17-extensibility-and-embedding.md)). Exit tests: on a synthetic
+workspace (default suite, ~5 s) a bandit session at scale survives a crash, replays exactly and has a zero-variance
+group share of 0.14 vs 0.34 for the uniform teacher; on minilib (`slow`, ~30 s) an online session with our runner as
+the trainer against a fake OpenAI-compatible model (crash/resume, replay, trajectories, eval-only probes) and batch
+generation for a fake profile within budget; an HTTP round trip (default suite). **Open:** E2 itself (paid):
+`scripts/e2_unbuilt_variants.py` is ready and was dry-run end to end with a fake model; the default plan (3 repos x
+40 variants x 4 rollouts x 2 cheap profiles = 960 rollouts) is estimated at $3.8–$167 with the packaged token
+range, so it runs under a hard `--budget-usd` cap ([13 §E2](13-evaluation-plan.md)) after the owner's approval.
 
 ## Phase 4 — Integrations and export → **v0.1 release**
 

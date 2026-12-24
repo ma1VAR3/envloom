@@ -31,7 +31,9 @@ Actor-Curator (bandits for LLM RL), MoPPS, GRESO, online difficulty filtering, E
 
 **Batch generation** ([17 §1](17-extensibility-and-embedding.md)) reuses this teacher against a fixed offline
 profile: it proposes, the runner rolls out, the model updates, and it stops when `n` tasks are confidently inside
-the band or the budget is spent.
+the band or the budget is spent. [DEFAULT] "Confidently inside" means a built task whose 90% predicted interval
+lies inside the band widened by `margin` (default 0.1) on each side; details in
+[08 §1.2](08-api-and-integrations.md).
 
 ## 3. Scoring a candidate
 

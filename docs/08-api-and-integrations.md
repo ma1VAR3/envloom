@@ -33,13 +33,13 @@ task = ws.materialize(specs[0])  # tasks/<task_id>/ in storage + catalog record 
 
 # --- batch generation: N calibrated environments for a fixed model, no session (D-34) ---
 gen = ws.generate(
-    profile=TargetProfile.load("profiles/qwen3.8-27b.yaml"),
-    n=200,
+    TargetProfile.load("profiles/qwen3.8-27b.yaml"),
+    200,
     band=(0.25, 0.75),
     goal="codebase_specialization",
     budget_usd=25,
-)
-tasks = gen.wait()  # list of task handles with difficulty estimates; export with ws.export(...)
+)  # JobHandle (§1.2)
+result = GenerateResult.model_validate(gen.wait())  # tasks with difficulty estimates
 ws.estimate_cost("calibrate", profile=prof, n_tasks=24, rollouts_per_task=4)  # cost + time (11 §4)
 ws.estimate_cost("session", n_tasks=500)  # materialization time of a planned session
 
@@ -88,18 +88,27 @@ size) and exposes `as_torch_dataset()` (an `IterableDataset`) for trainers that 
 ### 1.1 Sessions as built (Phase 3) [DEFAULT]
 
 ```python
-sess = ws.session("grpo-01", policy_version="step-0", teacher=factory,  # create or resume (same name)
-                  config={"teacher": {...}, "session": {"budgets": {"max_rollouts": 100_000}}})
-batch = sess.task_source().next_batch(32, timeout=0)   # TaskBatch (a list) with .status
-batch.status        # "full" | "partial" | "empty" | "paused" | "stopped" | "exhausted"
-sess.report(results)                    # RolloutResult list; may be from older policy versions
+sess = ws.session(
+    "grpo-01",
+    policy_version="step-0",
+    teacher=factory,  # create or resume (same name)
+    config={"teacher": {...}, "session": {"budgets": {"max_rollouts": 100_000}}},
+)
+batch = sess.task_source().next_batch(32, timeout=0)  # TaskBatch (a list) with .status
+batch.status  # "full" | "partial" | "empty" | "paused" | "stopped" | "exhausted"
+sess.report(results)  # RolloutResult list; may be from older policy versions
 sess.advance("step-50", train_steps=50)
-sess.holdout_tasks()                    # eval-only probes (docs/07 §5); report with is_eval_only=True
-sess.status()                           # SessionStatus, schema in schemas/session_status.schema.json
-sess.pause(); sess.resume(); sess.stop()
-sess.update_settings({"band": [0.2, 0.8], "group_size": 16})   # logged event (E-10)
-sess.predict(task_id_or_spec); sess.siblings(task_id, "easier"); sess.snapshot(); sess.close()
-ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from the log
+sess.holdout_tasks()  # eval-only probes (docs/07 §5); report with is_eval_only=True
+sess.status()  # SessionStatus, schema in schemas/session_status.schema.json
+sess.pause()
+sess.resume()
+sess.stop()
+sess.update_settings({"band": [0.2, 0.8], "group_size": 16})  # logged event (E-10)
+sess.predict(task_id_or_spec)
+sess.siblings(task_id, "easier")
+sess.snapshot()
+sess.close()
+ws.replay_session("grpo-01", teacher=factory)  # recompute every decision from the log
 ```
 
 - **Creation and resume.** `ws.session(name, ...)` creates the session if the name is new (then
@@ -139,7 +148,23 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   into the `rollouts_reported` event (E-12). Results are also indexed in the catalog.
 - **Budgets** (`session.budgets.max_rollouts`, `max_cost_usd`, counted over every reported rollout and
   `usage.cost_usd`): when one is reached the session logs `budget_exhausted` and stops proposing; reports are
-  still accepted (E-08). `pause()`/`resume()` toggle proposing; `stop()` is final.
+  still accepted (E-08). `pause()`/`resume()` toggle proposing; `stop()` is final. [DEFAULT] The session counts
+  cost only from reported `usage.cost_usd`; it does not subscribe to `llm_cost` events (those describe the
+  runner's own calls and envloom's build-time LLM use, and a trainer's rollouts never produce them). A trainer
+  that wants cost budgets fills `usage.cost_usd`; envloom's runner does.
+- **Options when opening.** `ws.session(name, ..., ability_prior=(mean, sd))` starts the first policy
+  version's chain from a known ability (a calibration's `result.prior()`); it is logged in the first
+  `policy_advanced` event's metadata, so replay sees it. `background=False` runs prefetch inline instead of in
+  job threads (simple scripts and tests).
+- **Built specs.** A family may drop masked units, so a task's spec can differ from the requested one; the
+  `materialized` event carries the requested `variant_id` and the built `spec` (`spec_of_task`), and the model
+  learns about the built spec.
+- **Runner-driven sessions** (`envloom.session.driver`): `run_batch(session, runner, agent, n)` asks for `n`
+  tasks, runs one group per task with any `Runner` (rollout IDs `<session_id>.<request_id>.<task_id>.<k>`,
+  `owner_id` = session ID, so trajectories land under `trajectories/<session_id>/`) and reports the results
+  with their cost; `run_probes` does the same for `holdout_tasks()`; `estimate_batch_cost` gives the runner's
+  range for a batch. This is how envloom's runner acts as the trainer (batch generation, the Phase 3 exit
+  test, E3).
 - **Single writer.** A session holds a lease in the catalog (E-06, `session.lease_ttl_s`, renewed every third
   of it by a heartbeat thread). A second writer gets `SessionLeaseError` until the owner closes or its lease
   expires; a writer that lost its lease is fenced and cannot append. One session object serializes its calls
@@ -148,8 +173,10 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   interval; predicted (before learning) versus observed mean reward overall and for the current version;
   completed groups and the zero-variance share; coverage (repos used, units seen, repo and family shares);
   holdout probes and the train/holdout residual gap; prefetch pending/ready/failed; counters; budgets; log
-  position; lease; and `teacher`, the teacher's own `diagnostics()` (e.g. train/holdout ability and gap) if it
-  provides that optional method.
+  position; lease; and `teacher`, the teacher's own `diagnostics()` (e.g. train/holdout ability and gap; omitted
+  when empty). `ws.session_status(name)` (`envloom.session.peek_session_status`) computes the same status
+  read-only from the latest snapshot and the log tail, without the lease, so it works while a trainer holds
+  the session (`envloom session status`).
 - **Teacher hooks.** Besides `propose`/`observe`/`advance`/`prefetch_targets`, the `Teacher` protocol has
   `substituted(selected, delivered)` (called while applying `batch_delivered`, live and on replay, for every
   substituted slot, so exposure state follows what was delivered), `drain_adjustments()` (called after every
@@ -176,8 +203,33 @@ sizes=None, families=None, repo_ids=None, design=None, run_id=None, force=False)
 budget or the profile's prices are unknown, unless `force=True`. `design` is any `CalibrationDesign`
 (`select(ws, plan) -> list[VariantSpec]`); the default `AnchorDesign` spreads anchors round-robin over (accepted
 repo, eligible family) pairs and cycles `sizes` units per task, deterministically from the workspace seed. A
-teacher-backed design plugs in there; presets other than `anchors` need such a design. Passing an earlier
-`run_id` resumes that run (rollouts already in the catalog are skipped).
+teacher-backed design plugs in there: `TeacherDesign` serves the presets `frontier_eval` and `sft_harvest`
+(`default_design(preset)` picks the design for a preset). Passing an earlier `run_id` resumes that run
+(rollouts already in the catalog are skipped).
+
+### 1.2 Batch generation as built (Phase 3) [DEFAULT]
+
+`ws.generate(profile, n, *, band=None, goal=None, families=None, budget_usd=None, rollouts_per_task=None,
+batch_size=None, max_rounds=None, margin=0.1, teacher=None, run_id=None, force=False) -> JobHandle` builds `n`
+tasks whose pass rate for `profile` is confidently inside `band` (default `teacher.band`). It runs a session
+named `generate-<run_id>` (run IDs `g-<ULID>`) under policy version `profile:<profile_id>` (the calibration
+chain, starting from `ws.calibrated_ability()` when one exists), driven by the workspace's runner through
+`run_batch`: each round proposes `batch_size` tasks (default 8), runs `rollouts_per_task` rollouts each
+(default `teacher.group_size`) and reports them. The session gets the band, `group_size`, no holdout probes,
+no background prefetch, the goal's family mix and `max_cost_usd = budget_usd`.
+
+- **Confidently in the band:** a built task whose 90% predicted interval lies inside
+  `[band_lo - margin, band_hi + margin]`, ranked by distance of the predicted mean to the band center.
+- **Stops** with status `completed` (`n` such tasks), `budget_exhausted` (session budget reached, or the runner's
+  upper estimate of the next round does not fit what is left), `max_rounds`, `no_tasks` (two empty rounds) or
+  `cancelled`.
+- **Budget:** required. Before starting, `estimate_workspace_cost("generate")` must fit unless `force=True`
+  (unknown prices are refused without `force`); during the run, spend is the reported `usage.cost_usd`.
+- **Files:** `generations/<run_id>/plan.json` (`GeneratePlan`) and `result.json` (`GenerateResult`: status,
+  tasks with predicted mean and interval, observed rollouts and mean reward, rounds, rollouts, cost, the
+  profile's ability). Passing `run_id` resumes from the stored plan and the session's log.
+- CLI: `envloom generate --profile P.yaml -n N --budget-usd X [--band LO HI] [--goal G] [--family F ...]
+  [--rollouts K] [--batch-size B] [--margin M] [--run-id ID] [--force]` (blocks, prints the result JSON).
 
 `ws.estimate_cost(plan="calibrate"|"generate"|"session"|"assets", *, profile=None, n_tasks=None,
 rollouts_per_task=None, n_units=0, families=None, budget_usd=None) -> CostEstimate` returns cost **and time**
@@ -215,21 +267,23 @@ Commands marked ✓ exist today; the rest land with their phase. Every command t
 ✓ envloom cost estimate --plan calibrate|generate|session|assets -w ws [--profile ...] [...]   # + time
 ✓ envloom describe [goals|families|knobs|config] [--family F] [-w ws] [--schema]   # JSON (E-15)
 ✓ envloom schemas export <dir>     envloom version
-  envloom session [create|resume|status|report-file <results.jsonl>|advance <version>|close] --name ...
-  envloom serve --session <name> [--host --port]        # HTTP service
+✓ envloom session start --name N [--policy-version V] [--config YAML] [--seed S]   # create or resume
+✓ envloom session [status|pause|resume|stop|replay [--until-seq N]] --name N       envloom session list
+  envloom session [report-file <results.jsonl>|advance <version>] --name ...
+✓ envloom serve --session <name> ... [--policy-version V] [--host --port] [--no-auth]   # HTTP service
 ✓ envloom calibrate --profile <yaml> [--budget-usd X] [--preset P] [--tasks N] [--rollouts K]
                     [--family F ...] [--repo R ...] [--run-id ID] [--force]
 ✓ envloom calibrations [--profile-id ID]                 # finished runs as JSONL
-  envloom generate --profile <yaml> -n N [--band LO HI] [--goal G] [--families ...] [--budget-usd X]
+✓ envloom generate --profile <yaml> -n N --budget-usd X [--band LO HI] [--goal G] [--family F ...] [...]
   envloom jobs [list|show <id>|cancel <id>]
   envloom export --spec <yaml>      envloom import <dir|hf-dataset>
   envloom review [queue|show|approve|reject] ...
-  envloom replay --session <name> [--until-seq N]       # reproduce decisions from the event log
+✓ envloom replay --session <name> [--until-seq N]       # reproduce decisions from the event log
   envloom doctor                                        # environment checks (docker, harbor, disk, versions)
 ```
 
 `envloom tasks sample` is a stand-in for the teacher: it draws random valid unit sets with default
-knobs, deterministically from the workspace seed, so tasks can be built and inspected before Phase 3.
+knobs, deterministically from the workspace seed, so tasks can be built and inspected without a model.
 `envloom onboard` exits with 1 if any reference failed and prints each failure's reason.
 
 ## 3. HTTP service (optional, `envloom[http]`)
@@ -240,6 +294,22 @@ knobs, deterministically from the workspace seed, so tasks can be built and insp
 - `POST /v1/sessions/{name}/advance {policy_version, train_steps}`
 - `GET  /v1/sessions/{name}/status`, `GET /v1/tasks/{task_id}` (tarball), `GET /v1/predict?...`
 Auth: static bearer token from config; bind to localhost by default.
+
+**As built (Phase 3) [DEFAULT].** FastAPI + uvicorn (extra `envloom[http]`): the request and response bodies are
+the existing pydantic models, so OpenAPI (`/openapi.json`, `/docs`) comes for free, and synchronous endpoints run
+in a thread pool, which suits the thread-safe session object. `envloom.service.create_app(ws, sessions, *,
+token)` builds the app over open sessions; `envloom serve --session NAME [--session ...]` opens them (creating
+with `--policy-version` if needed), holds their leases and serves on `session.http.host`/`port` (default
+`127.0.0.1:8765`). Endpoints: `GET /v1/health`; `POST /v1/sessions/{name}/propose {n, timeout}` →
+`BatchOut` (request ID, batch status, tasks with server path, `ref` and `download_url`); `POST .../report
+[RolloutResult]` → `{received, next_seq}`; `POST .../advance {policy_version, train_steps}` → `SessionStatus`;
+`POST .../holdout` → the eval-only probes as `BatchOut`; `POST .../control {action: pause|resume|stop, reason}`
+→ `SessionStatus`; `GET .../status` → `SessionStatus`; `GET /v1/tasks/{task_id}` → a deterministic
+`tar.gz` of the task directory; `GET /v1/predict?session=&task_id=&policy_version=` → `Prediction`. The bearer
+token is read from the environment variable named by `session.http.token_env` (default `ENVLOOM_TOKEN`) and
+compared in constant time; without it `serve` refuses to start unless `--no-auth` is given on a loopback
+address. Errors: unknown session or task 404, session state conflicts (stopped, lease) 409, other envloom
+errors 400.
 
 ## 4. Trainer adapters <a id="adapters"></a>
 
@@ -353,6 +423,8 @@ in the catalog under `policy_version = "profile:<profile_id>"`. Then a difficult
 usable results, refits, and the profile's ability (posterior mean and sd of θ) is stored with the run. Files:
 `calibrations/<run_id>/plan.json` (`CalibrationPlan`), `result.json` (`CalibrationResult`: status, θ, counts,
 cost, per-task summaries with materialization time) and `model.json` (model state). Run IDs are `c-<ULID>`.
+Two variants that build the same task (a family dropped masked units) run once; the second is listed under
+`skipped` ("same task as ...") and results are attributed to the built spec.
 `ws.calibrated_ability(profile_id)` returns the newest run with an ability; sessions and batch generation start
 a new chain from it with `advance(..., new_chain=True, prior_mean=m, prior_sd=s)` ([07 §9](07-teacher-sampler.md)).
 

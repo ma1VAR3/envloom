@@ -442,7 +442,7 @@ class Workspace:
         units_per_task: int = 1,
         seed: int | None = None,
     ) -> list[VariantSpec]:
-        """Random valid variant specs with default knobs (a stand-in until the teacher lands)."""
+        """Random valid variant specs with default knobs for inspection (sessions use a teacher)."""
         return ops.sample_specs(
             self, family, repo_id, n=n, units_per_task=units_per_task, seed=seed
         )

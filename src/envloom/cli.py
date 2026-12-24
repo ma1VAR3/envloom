@@ -296,7 +296,7 @@ def tasks_sample(
     seed: Annotated[int | None, typer.Option(help="Seed (default: workspace seed).")] = None,
     workspace: WorkspaceOpt = ".",
 ) -> None:
-    """Print random valid variant specs as JSONL (a stand-in until the teacher lands)."""
+    """Print random valid variant specs as JSONL (for inspection; sessions use the teacher)."""
     with _open(workspace) as ws:
         try:
             specs = ws.sample_specs(family, repo, n=n, units_per_task=units, seed=seed)
