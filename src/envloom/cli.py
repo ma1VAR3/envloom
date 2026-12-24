@@ -896,3 +896,65 @@ def replay_cmd(
 ) -> None:
     """Reproduce a session's decisions from its event log (same as ``session replay``)."""
     _replay(session, until_seq, workspace)
+
+
+# --- HTTP service (docs/08 §3, extra envloom[http]) -----------------------------------------------
+
+
+@app.command("serve")
+def serve_cmd(
+    session: Annotated[
+        list[str], typer.Option("--session", help="Session name to serve (repeatable).")
+    ],
+    policy_version: Annotated[
+        str | None, typer.Option(help="Initial policy version for sessions that do not exist yet.")
+    ] = None,
+    host: Annotated[
+        str | None, typer.Option(help="Bind address (default session.http.host).")
+    ] = None,
+    port: Annotated[int | None, typer.Option(help="Port (default session.http.port).")] = None,
+    no_auth: Annotated[
+        bool, typer.Option("--no-auth", help="Serve without a bearer token (loopback only).")
+    ] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Serve sessions over HTTP (propose/report/advance/status/tasks/predict) until interrupted."""
+    import os
+
+    try:
+        import uvicorn
+
+        from envloom.service.app import create_app
+    except ImportError as exc:
+        typer.echo(
+            f"error: the HTTP service needs the extra: pip install 'envloom[http]' ({exc})",
+            err=True,
+        )
+        raise typer.Exit(2) from exc
+    with _open(workspace) as ws:
+        http = ws.config.session.http
+        bind = host or http.host
+        token = os.environ.get(http.token_env)
+        if no_auth:
+            if bind not in ("127.0.0.1", "localhost", "::1"):
+                typer.echo("error: --no-auth is only allowed on a loopback address", err=True)
+                raise typer.Exit(2)
+            token = None
+        elif not token:
+            typer.echo(
+                f"error: set the bearer token in ${http.token_env} (session.http.token_env) "
+                "or pass --no-auth on a loopback address",
+                err=True,
+            )
+            raise typer.Exit(2)
+        opened = []
+        try:
+            for name in session:
+                opened.append(ws.session(name, policy_version=policy_version))
+            api = create_app(ws, {s.name: s for s in opened}, token=token)
+            uvicorn.run(api, host=bind, port=port or http.port, log_level="info")
+        except EnvloomError as exc:
+            _fail(exc)
+        finally:
+            for sess in opened:
+                sess.close()
