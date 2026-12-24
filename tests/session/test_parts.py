@@ -1,35 +1,12 @@
-"""Smaller session parts: family mix, trajectory keys, task specs, prefetcher."""
+"""Smaller session parts: trajectory keys, task specs, prefetcher."""
 
 import pytest
 
-from envloom.config.models import TeacherConfig
 from envloom.errors import EnvloomError
-from envloom.session.context import _fallback_family_mix, resolve_family_mix
 from envloom.schemas.trajectory import trajectory_key
 from envloom.session.trajectories import check_trajectory_ref
 from envloom.sim import SYNTHETIC_FAMILY
 from tests.session.conftest import WsFactory, open_stub
-
-
-def test_family_mix_fallback_follows_docs_17() -> None:
-    fams = ["bugfix", "reconstruct", "testwrite"]
-    mix = _fallback_family_mix("bug_fixing", TeacherConfig(), fams)
-    assert mix == pytest.approx({"bugfix": 0.7, "reconstruct": 0.15, "testwrite": 0.15})
-    # Ineligible families are dropped and the rest renormalized.
-    mix = _fallback_family_mix("bug_fixing", TeacherConfig(), ["testwrite", "reconstruct"])
-    assert mix == pytest.approx({"reconstruct": 0.5, "testwrite": 0.5})
-    assert _fallback_family_mix("general", TeacherConfig(), fams) == pytest.approx(
-        dict.fromkeys(fams, 1 / 3)
-    )
-    explicit = TeacherConfig(families_mix={"bugfix": 0.6, "testwrite": 0.2, "detect": 0.2})
-    assert _fallback_family_mix("test_writing", explicit, fams) == pytest.approx(
-        {"bugfix": 0.75, "testwrite": 0.25}
-    )
-    assert _fallback_family_mix("general", TeacherConfig(), []) == {}
-    # A goal whose families are all ineligible falls back to equal weights.
-    assert resolve_family_mix("bug_fixing", TeacherConfig(), [SYNTHETIC_FAMILY]) == {
-        SYNTHETIC_FAMILY: 1.0
-    }
 
 
 def test_trajectory_ref_convention() -> None:

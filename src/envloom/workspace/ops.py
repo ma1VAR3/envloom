@@ -23,7 +23,7 @@ from pydantic import JsonValue
 
 from envloom.errors import EnvloomError
 from envloom.events.bus import new_event
-from envloom.families.base import AssetPoolSummary
+from envloom.families.base import KNOB_DRIVEN_KINDS, AssetPoolSummary
 from envloom.families.registry import get_family, list_families
 from envloom.ids import canonical_json
 from envloom.jobs.base import JobReporter
@@ -47,7 +47,6 @@ if TYPE_CHECKING:
     from envloom.workspace.core import Workspace
 
 __all__ = [
-    "KNOB_DRIVEN_KINDS",
     "build_family_assets",
     "eligibility",
     "materialize_spec",
@@ -57,9 +56,6 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
-
-#: Unit kinds that a knob adds to a variant (bugfix ``decoys``); never sampled as primary units.
-KNOB_DRIVEN_KINDS = frozenset({"decoy"})
 
 
 def pool_key(repo_id: str, family: str) -> str:

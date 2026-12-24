@@ -241,3 +241,23 @@ def test_empty_context_gives_an_empty_proposal(world: SimWorld) -> None:
     prop = teacher.propose(request(0), make_model(world), make_rng(0, "empty"))
     assert prop.selected == [] and prop.scored == [] and prop.eval_probes == []
     assert teacher.prefetch_targets(4, make_model(world), make_rng(0, "e")) == []
+
+
+def test_substitution_moves_the_exposure(world: SimWorld) -> None:
+    teacher, _ = make_teacher(world, holdout=0)
+    model = make_model(world)
+    prop = teacher.propose(request(0, n=4), model, make_rng(0, "sub"))
+    before = teacher.state_dict()
+    chosen = prop.selected[0].spec
+    other = teacher.prefetch_targets(1, model, make_rng(1, "sub"))[0]
+    teacher.substituted(chosen, other)
+    after = teacher.state_dict()
+    exp_before, exp_after = before["exposures"], after["exposures"]
+    assert isinstance(exp_before, dict) and isinstance(exp_after, dict)
+    was = exp_before.get(chosen.variant_id, 0)
+    assert isinstance(was, int)
+    assert exp_after.get(chosen.variant_id, 0) == was - 1
+    assert exp_after.get(other.variant_id) == 1
+    assert sum(v for v in exp_after.values() if isinstance(v, int)) == 4
+    window = after["window"]
+    assert isinstance(window, list) and len(window) == 4

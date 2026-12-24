@@ -26,6 +26,7 @@ from envloom.schemas.variant import VariantSpec
 from envloom.schemas.verifier import VerifierOutput
 
 __all__ = [
+    "KNOB_DRIVEN_KINDS",
     "AssetPoolSummary",
     "BuildContext",
     "CompositionRule",
@@ -39,6 +40,10 @@ __all__ = [
     "VariantConstraints",
     "uses_common_gates",
 ]
+
+#: Unit kinds that a knob adds to a variant (bugfix ``decoys``, ``docs/05``). They are never primary
+#: units: the teacher's search, ``Workspace.sample_specs`` and session contexts all skip them.
+KNOB_DRIVEN_KINDS = frozenset({"decoy"})
 
 #: Whether increasing a knob makes tasks harder (``docs/04`` §5).
 KnobDirection = Literal["harder_up", "harder_down", "unknown"]

@@ -14,12 +14,12 @@ from pydantic import JsonValue
 
 from envloom.config.models import TeacherConfig
 from envloom.difficulty.base import DifficultyModel
-from envloom.schemas.events import CandidateRecord
+from envloom.schemas.events import CandidateRecord, ExplorationAdjustedPayload
 from envloom.schemas.rollout import RolloutResult
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantSpec
 from envloom.sim.curriculum import band_select
-from envloom.teacher.base import Candidate, Proposal, ProposalRequest, TeacherContext
+from envloom.teacher.base import Candidate, Proposal, ProposalRequest, TeacherContext, TeacherHooks
 
 
 def _draw_units(units: Sequence[Unit], k: int, rng: np.random.Generator) -> list[Unit] | None:
@@ -36,7 +36,7 @@ def _draw_units(units: Sequence[Unit], k: int, rng: np.random.Generator) -> list
     return None
 
 
-class StubTeacher:
+class StubTeacher(TeacherHooks):
     """Band-selecting placeholder teacher (see the module docstring)."""
 
     def __init__(
@@ -57,6 +57,7 @@ class StubTeacher:
         self.observed = 0
         self.proposals = 0
         self.versions: list[str] = []
+        self.substitutions: list[list[str]] = []
 
     # --- candidates ---
     def _unbuilt(
@@ -154,6 +155,12 @@ class StubTeacher:
         """Record the version."""
         self.versions.append(policy_version)
 
+    def substituted(self, selected: VariantSpec, delivered: VariantSpec) -> None:
+        """Move the exposure to the delivered task and remember the pair."""
+        self.exposure[selected.variant_id] = self.exposure.get(selected.variant_id, 1) - 1
+        self.exposure[delivered.variant_id] = self.exposure.get(delivered.variant_id, 0) + 1
+        self.substitutions.append([selected.variant_id, delivered.variant_id])
+
     def update_settings(self, config: TeacherConfig) -> None:
         """Take the new settings."""
         self.config = config
@@ -165,6 +172,7 @@ class StubTeacher:
             "observed": self.observed,
             "proposals": self.proposals,
             "versions": list(self.versions),
+            "substitutions": [list[JsonValue](p) for p in self.substitutions],
             "config": self.config.model_dump(mode="json"),
         }
 
@@ -178,16 +186,19 @@ class StubTeacher:
         versions = state["versions"]
         assert isinstance(versions, list)
         self.versions = [str(v) for v in versions]
+        subs = state["substitutions"]
+        assert isinstance(subs, list)
+        self.substitutions = [[str(x) for x in p] for p in subs if isinstance(p, list)]
         self.config = TeacherConfig.model_validate(state["config"])
 
 
-def stub_factory(ctx: TeacherContext, config: TeacherConfig) -> StubTeacher:
+def stub_factory(ctx: TeacherContext, config: TeacherConfig, seed: int) -> StubTeacher:
     """Teacher factory for ``Workspace.session(teacher=...)``."""
     return StubTeacher(ctx, config)
 
 
 class AdjustingTeacher(StubTeacher):
-    """Stub teacher with the optional ``drain_adjustments`` and ``diagnostics`` hooks."""
+    """Stub teacher that overrides the ``drain_adjustments`` and ``diagnostics`` hooks."""
 
     def __init__(self, ctx: TeacherContext, config: TeacherConfig) -> None:
         super().__init__(ctx, config)
@@ -201,16 +212,16 @@ class AdjustingTeacher(StubTeacher):
             {"old_weights": {"novelty": w - 1}, "new_weights": {"novelty": w}, "reason": "test"}
         )
 
-    def drain_adjustments(self) -> list[dict[str, JsonValue]]:
+    def drain_adjustments(self) -> list[ExplorationAdjustedPayload]:
         """Return and clear the queued adjustments."""
         out, self._pending = self._pending, []
-        return out
+        return [ExplorationAdjustedPayload.model_validate(item) for item in out]
 
     def diagnostics(self) -> dict[str, JsonValue]:
         """Teacher-side diagnostics for the status JSON."""
         return {"observed": self.observed, "theta_gap": None}
 
 
-def adjusting_factory(ctx: TeacherContext, config: TeacherConfig) -> AdjustingTeacher:
+def adjusting_factory(ctx: TeacherContext, config: TeacherConfig, seed: int) -> AdjustingTeacher:
     """Teacher factory for :class:`AdjustingTeacher`."""
     return AdjustingTeacher(ctx, config)

@@ -36,6 +36,7 @@ from scipy import sparse
 from envloom.config.models import TeacherConfig
 from envloom.difficulty._arrays import FloatArray
 from envloom.difficulty.base import DifficultyModel, PosteriorSample, Prediction
+from envloom.families.base import KNOB_DRIVEN_KINDS
 from envloom.ids import make_variant_id
 from envloom.schemas._base import RewardMode
 from envloom.schemas.events import CandidateRecord, ExplorationAdjustedPayload
@@ -43,7 +44,13 @@ from envloom.schemas.rollout import RolloutResult
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantOrigin, VariantSpec
 from envloom.seeding import make_rng
-from envloom.teacher.base import Candidate, CandidateKind, Proposal, ProposalRequest, TeacherContext
+from envloom.teacher.base import (
+    Candidate,
+    CandidateKind,
+    Proposal,
+    ProposalRequest,
+    TeacherContext,
+)
 from envloom.teacher.holdout import HoldoutPlan, OverfitDetector, plan_holdout
 from envloom.teacher.knobs import KnobSpace
 from envloom.teacher.mix import repo_family_weights
@@ -60,17 +67,15 @@ from envloom.teacher.search import Pool, SearchResult, sample_probabilities, sub
 
 __all__ = [
     "FAMILY_TOLERANCE",
-    "KNOB_DRIVEN_KINDS",
     "MIN_REPOS_FOR_REPO_CAP",
     "BanditTeacher",
+    "make_teacher",
 ]
 
 logger = logging.getLogger(__name__)
 
 _STATE_FORMAT = "bandit_teacher/1"
 
-#: Unit kinds that knobs add (never searched over); mirrors ``envloom.workspace.ops``.
-KNOB_DRIVEN_KINDS = frozenset({"decoy"})
 #: The repo-share cap applies from this many active training repos on (``docs/07`` §4).
 MIN_REPOS_FOR_REPO_CAP = 5
 #: Allowed excess of a family's share over its target share [DEFAULT].
@@ -758,15 +763,45 @@ class BanditTeacher:
 
     def _record(self, cand: _Cand) -> None:
         spec = cand.spec
-        self._exposures[cand.canon] = self._exposures.get(cand.canon, 0) + 1
-        for u in spec.unit_ids:
-            self._unit_seen[u] = self._unit_seen.get(u, 0) + 1
-        self._repo_seen[spec.repo_id] = self._repo_seen.get(spec.repo_id, 0) + 1
-        for mo in cand.modules:
-            self._module_seen[mo] = self._module_seen.get(mo, 0) + 1
+        self._count(spec, cand.canon, cand.modules, 1)
         self._window.append((spec.repo_id, spec.family))
         if len(self._window) > self.config.caps.window:
             del self._window[: len(self._window) - self.config.caps.window]
+
+    def _count(self, spec: VariantSpec, canon: str, modules: Sequence[str], sign: int) -> None:
+        """Add (``sign=1``) or remove (``-1``) one exposure of ``spec`` from the statistics."""
+        tables: list[tuple[dict[str, int], Sequence[str]]] = [
+            (self._exposures, [canon]),
+            (self._unit_seen, spec.unit_ids),
+            (self._repo_seen, [spec.repo_id]),
+            (self._module_seen, modules),
+        ]
+        for table, keys in tables:
+            for key in keys:
+                value = table.get(key, 0) + sign
+                if value > 0:
+                    table[key] = value
+                else:
+                    table.pop(key, None)
+
+    def substituted(self, selected: VariantSpec, delivered: VariantSpec) -> None:
+        """Move one exposure from ``selected`` to the task delivered in its place.
+
+        :meth:`propose` counted ``selected`` as exposed; the trainer got ``delivered`` instead, so
+        reuse caps, unit/repo/module novelty and the repo/family window follow the delivery.
+        """
+        sel_canon, del_canon = self._canon(selected), self._canon(delivered)
+        if sel_canon is None or del_canon is None or sel_canon == del_canon:
+            return
+        view = self._view()
+        if self._exposures.get(sel_canon, 0) > 0:
+            self._count(selected, sel_canon, self._modules(view, selected), -1)
+        self._count(delivered, del_canon, self._modules(view, delivered), 1)
+        pair = (selected.repo_id, selected.family)
+        for i in range(len(self._window) - 1, -1, -1):
+            if self._window[i] == pair:
+                self._window[i] = (delivered.repo_id, delivered.family)
+                break
 
     def prefetch_targets(
         self, n: int, model: DifficultyModel, rng: np.random.Generator
@@ -962,6 +997,17 @@ class BanditTeacher:
             ExplorationAdjustedPayload.model_validate(a) for a in _list(state["adjustments"])
         ]
         self._plan_cache = None
+
+
+def make_teacher(context: TeacherContext, config: TeacherConfig, seed: int) -> BanditTeacher:
+    """The default teacher factory of sessions and batch generation (``docs/07``).
+
+    Args:
+        context: The session's read-only view of the workspace.
+        config: Initial ``teacher:`` settings.
+        seed: Teacher seed (holdout split in module mode), derived by the session from its seed.
+    """
+    return BanditTeacher(context, config, seed=seed)
 
 
 def _list(value: JsonValue) -> list[JsonValue]:

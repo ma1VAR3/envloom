@@ -54,23 +54,19 @@ from envloom.schemas.session import (
     SessionState,
 )
 from envloom.schemas.variant import VariantSpec
-from envloom.seeding import make_rng, scope_path
+from envloom.seeding import derive_seed, make_rng, scope_path
 from envloom.session.context import ContextManifest, WorkspaceTeacherContext
-from envloom.teacher.base import Candidate, Proposal, ProposalRequest, Teacher, TeacherContext
+from envloom.teacher.base import Candidate, Proposal, ProposalRequest, TeacherFactory
 
 __all__ = [
     "ENGINE_STATE_FORMAT",
     "LEARN_FROM_EVAL_ONLY",
     "EngineState",
     "SessionEngine",
-    "TeacherFactory",
     "model_results",
 ]
 
 _log = logging.getLogger(__name__)
-
-#: Builds the session's teacher from its context and initial settings.
-TeacherFactory = Callable[[TeacherContext, TeacherConfig], Teacher]
 
 #: Whether the difficulty model learns from eval-only (held-out probe) rollouts [DEFAULT: no].
 #: The teacher's overfitting detector compares probe outcomes with feature-prior predictions for
@@ -263,7 +259,7 @@ class SessionEngine:
         self._training = frozenset(manifest.training_repos)
         self._holdout = frozenset(manifest.holdout_repos)
         self.ctx = ws_context(self)
-        self.teacher = teacher_factory(self.ctx, self._teacher_cfg)
+        self.teacher = teacher_factory(self.ctx, self._teacher_cfg, derive_seed(seed, "teacher"))
         self._last_proposal: Proposal | None = None
         self.adjustments: list[ExplorationAdjustedPayload] = []
 
@@ -501,8 +497,16 @@ class SessionEngine:
                     "the logged one"
                 )
         st = self.state
+        selected = (
+            {c.spec.variant_id: c.spec for c in self._last_proposal.selected}
+            if self._last_proposal is not None
+            else {}
+        )
         for item in payload.tasks:
             spec = st.specs[item.task_id]
+            replaced = selected.get(item.substituted_for or "")
+            if replaced is not None:
+                self.teacher.substituted(replaced, spec)
             st.archive[spec.variant_id] = item.task_id
             st.ready.pop(spec.variant_id, None)
             st.group_size_of[item.task_id] = item.group_size
@@ -588,19 +592,10 @@ class SessionEngine:
             st.budget_exhausted = "max_cost_usd"
 
     def _drain_adjustments(self) -> None:
-        # Optional teacher hook (duck-typed until the real teacher is integrated): exploration
-        # adjustments made by its overfitting detector, logged as ``exploration_adjusted``. They
-        # are derived from teacher state, so replay drains (and discards) them the same way.
-        drain = getattr(self.teacher, "drain_adjustments", None)
-        if not callable(drain):
-            return
-        for item in drain() or ():
-            payload = (
-                item
-                if isinstance(item, ExplorationAdjustedPayload)
-                else ExplorationAdjustedPayload.model_validate(item)
-            )
-            self.adjustments.append(payload)
+        # Exploration adjustments made by the teacher's overfitting detector, logged as
+        # ``exploration_adjusted``. They are derived from teacher state, so replay drains (and
+        # discards) them at the same points.
+        self.adjustments.extend(self.teacher.drain_adjustments())
 
     def take_adjustments(self) -> list[ExplorationAdjustedPayload]:
         """Exploration adjustments drained from the teacher since the last call."""
@@ -608,11 +603,11 @@ class SessionEngine:
         return out
 
     def teacher_diagnostics(self) -> dict[str, JsonValue] | None:
-        """The teacher's optional ``diagnostics()`` (theta_train, theta_holdout, gap, ...)."""
-        diagnostics = getattr(self.teacher, "diagnostics", None)
-        if not callable(diagnostics):
+        """The teacher's ``diagnostics()`` (theta_train, theta_holdout, gap, ...) or ``None``."""
+        diagnostics = self.teacher.diagnostics()
+        if not diagnostics:
             return None
-        return cast(dict[str, JsonValue], json.loads(canonical_json(diagnostics())))
+        return cast(dict[str, JsonValue], json.loads(canonical_json(diagnostics)))
 
     def budget_payload(self) -> BudgetExhaustedPayload | None:
         """The ``budget_exhausted`` payload if a budget is used up."""

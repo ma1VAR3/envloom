@@ -61,7 +61,7 @@ from envloom.workspace.difficulty import WorkspaceUnitInfo, model_updated_publis
 
 if TYPE_CHECKING:
     from envloom.session.core import OnlineSession, ReplayReport
-    from envloom.session.engine import TeacherFactory
+    from envloom.teacher.base import TeacherFactory
 
 __all__ = ["CONFIG_KEY", "ConfigInput", "Workspace"]
 
@@ -519,7 +519,8 @@ class Workspace:
         """Create or resume an online session; same name ⇒ resume (``docs/08`` §1).
 
         See :func:`envloom.session.core.open_session` for the arguments. ``policy_version`` is
-        required to create a session; ``teacher`` is a factory ``(context, settings) -> Teacher``.
+        required to create a session; ``teacher`` is a factory
+        ``(context, settings, seed) -> Teacher`` (default: :func:`envloom.teacher.make_teacher`).
         """
         from envloom.session.core import open_session  # session code imports the workspace
 

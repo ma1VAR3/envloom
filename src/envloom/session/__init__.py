@@ -11,8 +11,8 @@ from envloom.session.core import (
     open_session,
     replay_session,
 )
-from envloom.session.engine import TeacherFactory
 from envloom.session.trajectories import check_trajectory_ref
+from envloom.teacher.base import TeacherFactory
 
 __all__ = [
     "BatchStatus",

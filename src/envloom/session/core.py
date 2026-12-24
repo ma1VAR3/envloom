@@ -89,7 +89,7 @@ from envloom.session.context import (
     check_manifest_repos,
     spec_of_task,
 )
-from envloom.session.engine import SessionEngine, TeacherFactory, delivery_status
+from envloom.session.engine import SessionEngine, delivery_status
 from envloom.session.lease import LeaseKeeper, default_holder
 from envloom.session.log import (
     SessionLog,
@@ -100,6 +100,7 @@ from envloom.session.log import (
 )
 from envloom.session.prefetch import BuildResult, Prefetcher
 from envloom.session.trajectories import check_trajectory_ref
+from envloom.teacher import TeacherFactory, make_teacher
 from envloom.workspace.difficulty import WorkspaceUnitInfo
 
 if TYPE_CHECKING:
@@ -237,19 +238,6 @@ def _build_engine(
     )
 
 
-def _default_teacher_factory() -> TeacherFactory:
-    # TODO-integration: use the teacher stream's factory once envloom.teacher provides one.
-    import envloom.teacher as teacher_pkg
-
-    make = getattr(teacher_pkg, "make_teacher", None)
-    if callable(make):
-        return cast(TeacherFactory, make)
-    raise ConfigError(
-        "no default teacher is available in this envloom version; pass "
-        "teacher=<factory(context, teacher_settings) -> Teacher> to Workspace.session"
-    )
-
-
 def _session_catalog(ws: "Workspace") -> SessionCatalog:
     if not isinstance(ws.catalog, SessionCatalog):
         raise ConfigError(
@@ -287,7 +275,9 @@ def open_session(
             must be omitted or equal the stored seed.
         policy_version: Initial policy version (required on creation). On resume, a different
             version is recorded as an ``advance`` with zero training steps.
-        teacher: Factory ``(context, teacher_settings) -> Teacher``; pass the same one on resume.
+        teacher: Factory ``(context, teacher_settings, teacher_seed) -> Teacher`` (default
+            :func:`envloom.teacher.make_teacher`, the bandit teacher); pass the same one on
+            resume and replay.
         holder: Lease holder ID (default: unique per session object).
 
     Raises:
@@ -296,7 +286,7 @@ def open_session(
         EnvloomError: If the workspace has nothing to propose from.
     """
     catalog = _session_catalog(ws)
-    factory = teacher if teacher is not None else _default_teacher_factory()
+    factory = teacher if teacher is not None else make_teacher
     record = _find_record(ws, catalog, name)
     if record is None:
         if policy_version is None:
@@ -416,7 +406,7 @@ def replay_session(
     record = _find_record(ws, _session_catalog(ws), name)
     if record is None:
         raise NotFoundError(f"no session named {name!r}")
-    factory = teacher if teacher is not None else _default_teacher_factory()
+    factory = teacher if teacher is not None else make_teacher
     engine = _build_engine(ws, record, _SessionFiles(ws, record), factory)
     counts = Counter[str]()
     for event in iter_session_events(ws.storage, record.session_id):

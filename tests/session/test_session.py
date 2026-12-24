@@ -18,10 +18,11 @@ from envloom.events import CallbackSink
 from envloom.schemas.events import Event
 from envloom.schemas.rollout import RolloutResult, RolloutUnit
 from envloom.schemas.session import SessionStatus
+from envloom.schemas.trajectory import trajectory_key
 from envloom.session import Session, TaskSource
 from envloom.session.base import TaskBatch
 from envloom.session.log import events_prefix, iter_session_events
-from envloom.schemas.trajectory import trajectory_key
+from envloom.teacher import BanditTeacher
 from envloom.workspace import Workspace
 from tests.session.conftest import (
     SYNC,
@@ -102,10 +103,15 @@ def test_unknown_session_needs_a_policy_version(make_ws: WsFactory) -> None:
         ws.replay_session("nope", teacher=stub_factory)
 
 
-def test_no_default_teacher_yet(make_ws: WsFactory) -> None:
+def test_default_teacher_is_the_bandit_and_replays(make_ws: WsFactory) -> None:
     ws = make_ws()
-    with pytest.raises(ConfigError, match="teacher"):
-        ws.session("x", policy_version="v0")
+    student = student_for(ws)
+    with ws.session("x", policy_version="sim-v0", config=SYNC) as sess:
+        assert isinstance(sess.engine.teacher, BanditTeacher)
+        train_steps(sess, ws, student, 2, batch=3)
+        diagnostics = sess.status().teacher
+        assert diagnostics is not None and diagnostics["proposals"] == 2
+    assert ws.replay_session("x").state_digest == sess.engine.state_digest()
 
 
 def test_handles_point_at_task_directories(make_ws: WsFactory) -> None:
@@ -353,7 +359,11 @@ def test_non_blocking_batch_signals_an_empty_buffer_then_substitutes(make_ws: Ws
         subs = [h for h in batch if "substituted_for" in h.metadata]
         assert subs, "expected substitutions for specs that were not ready"
         assert sess.status().counts.substitutions == len(subs)
-    ws.replay_session("run", teacher=stub_factory)
+        # The teacher was told what was delivered instead (from the logged batch_delivered).
+        teacher = sess.engine.teacher
+        assert isinstance(teacher, StubTeacher)
+        assert [p[1] for p in teacher.substitutions] == [h.metadata["variant_id"] for h in subs]
+    assert ws.replay_session("run", teacher=stub_factory).state_digest == sess.engine.state_digest()
 
 
 def test_prefetch_fills_the_buffer_in_the_background(make_ws: WsFactory) -> None:

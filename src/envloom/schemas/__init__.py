@@ -49,10 +49,10 @@ __all__ = [
     "VariantOrigin",
     "VariantSpec",
     "VerifierOutput",
-    "is_trajectory_key",
-    "trajectory_key",
     "export_json_schemas",
+    "is_trajectory_key",
     "json_schemas",
+    "trajectory_key",
 ]
 
 _MODELS: dict[str, type[BaseModel]] = {

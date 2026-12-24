@@ -18,9 +18,9 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from envloom.config.models import TeacherConfig
+from envloom.config.models import Goal, TeacherConfig
 from envloom.errors import EnvloomError, NotFoundError
-from envloom.families.base import Family
+from envloom.families.base import KNOB_DRIVEN_KINDS, Family
 from envloom.families.registry import get_family
 from envloom.onboarding import repo_asset_version
 from envloom.schemas._base import Record
@@ -28,62 +28,19 @@ from envloom.schemas.task import Task
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantSpec
 from envloom.teacher.base import Candidate
+from envloom.teacher.mix import resolve_family_mix
 
 if TYPE_CHECKING:
     from envloom.workspace.core import Workspace
 
 __all__ = [
-    "GOAL_FAMILY_WEIGHTS",
     "ContextManifest",
     "WorkspaceTeacherContext",
     "build_manifest",
-    "resolve_family_mix",
     "spec_of_task",
 ]
 
 _log = logging.getLogger(__name__)
-
-#: Default family weights per goal before repo eligibility (``docs/17`` §4).
-GOAL_FAMILY_WEIGHTS: Mapping[str, Mapping[str, float]] = {
-    "bug_fixing": {"bugfix": 0.7, "testwrite": 0.15, "reconstruct": 0.15},
-    "test_writing": {"testwrite": 0.7, "bugfix": 0.15, "reconstruct": 0.15},
-    "codebase_specialization": {"reconstruct": 0.4, "testwrite": 0.3, "bugfix": 0.3},
-}
-
-
-def _fallback_family_mix(
-    goal: str, teacher: TeacherConfig, eligible: Sequence[str]
-) -> dict[str, float]:
-    """``docs/17`` §4: explicit ``families_mix``, else the goal's weights, else equal weights."""
-    fams = sorted(set(eligible))
-    if teacher.families_mix is not None:
-        weights = {f: float(w) for f, w in teacher.families_mix.items() if f in fams and w > 0}
-    else:
-        table = GOAL_FAMILY_WEIGHTS.get(goal, {})
-        weights = {f: float(table[f]) for f in fams if table.get(f, 0.0) > 0}
-        if not weights:  # goal "general", or no family of the goal is eligible
-            weights = dict.fromkeys(fams, 1.0)
-    total = sum(weights.values())
-    return {f: w / total for f, w in sorted(weights.items())} if total > 0 else {}
-
-
-def resolve_family_mix(
-    goal: str, teacher: TeacherConfig, eligible: Sequence[str]
-) -> dict[str, float]:
-    """Target family shares over the ``eligible`` families; sums to 1 (empty if none).
-
-    Uses ``envloom.teacher.resolve_family_mix`` when the teacher package provides it, else the
-    local implementation of ``docs/17`` §4.
-    """
-    # TODO-integration: the teacher stream exposes envloom.teacher.resolve_family_mix; once merged,
-    # import it directly and drop the fallback.
-    import envloom.teacher as teacher_pkg
-
-    shared = getattr(teacher_pkg, "resolve_family_mix", None)
-    if callable(shared):
-        mix = shared(goal, teacher, list(eligible))
-        return {str(f): float(w) for f, w in sorted(dict(mix).items())}
-    return _fallback_family_mix(goal, teacher, eligible)
 
 
 def spec_of_task(task: Task, units: Sequence[Unit]) -> VariantSpec | None:
@@ -106,7 +63,7 @@ class ContextManifest(Record):
     """What a session's teacher sees, frozen at creation (``sessions/<id>/context.json``)."""
 
     schema_version: int = Field(default=1, ge=1)
-    goal: str
+    goal: Goal
     training_repos: list[str]
     holdout_repos: list[str]
     eligible: dict[str, list[str]]
@@ -118,11 +75,12 @@ class ContextManifest(Record):
 
 
 def _units(ws: "Workspace", repo_id: str, family: str) -> list[Unit]:
+    """Validated primary units of the repo's current asset version (no knob-driven kinds)."""
     rav = repo_asset_version(ws.catalog.get_repo(repo_id))
     return [
         u
         for u in ws.catalog.list_units(repo_id=repo_id, family=family, status="validated")
-        if u.repo_asset_version == rav
+        if u.repo_asset_version == rav and u.kind not in KNOB_DRIVEN_KINDS
     ]
 
 
@@ -227,7 +185,11 @@ class WorkspaceTeacherContext:
         return get_family(name)
 
     def units(self, repo_id: str, family: str) -> Sequence[Unit]:
-        """Validated units of the repository's current asset version (cached per session)."""
+        """Validated primary units of the repo's current asset version (cached per session).
+
+        Knob-driven kinds (:data:`envloom.families.base.KNOB_DRIVEN_KINDS`) are left out: knobs
+        add them, the teacher never searches over them.
+        """
         key = (repo_id, family)
         cached = self._units.get(key)
         if cached is None:

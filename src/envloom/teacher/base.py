@@ -1,6 +1,6 @@
 """Teacher interface (``docs/07-teacher-sampler.md``, D-08, D-09)."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
@@ -10,7 +10,7 @@ from envloom.config.models import TeacherConfig
 from envloom.difficulty.base import DifficultyModel
 from envloom.families.base import Family
 from envloom.schemas._base import Record
-from envloom.schemas.events import CandidateRecord
+from envloom.schemas.events import CandidateRecord, ExplorationAdjustedPayload
 from envloom.schemas.rollout import RolloutResult
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantSpec
@@ -22,6 +22,8 @@ __all__ = [
     "ProposalRequest",
     "Teacher",
     "TeacherContext",
+    "TeacherFactory",
+    "TeacherHooks",
 ]
 
 #: Novelty tier of a candidate (``docs/07`` §4).
@@ -103,10 +105,13 @@ class TeacherContext(Protocol):
 class Teacher(Protocol):
     """Chooses and creates tasks at the policy's learning frontier (``docs/07``).
 
-    Lifecycle: the session calls :meth:`propose` per ``next_batch``, :meth:`observe` per
-    ``report``, :meth:`advance` per ``advance``, and :meth:`prefetch_targets` from its prefetch
-    workers. Exposure/coverage statistics and the overfitting detector live in the teacher's state,
-    which :meth:`state_dict` snapshots (``docs/09``).
+    Lifecycle: the session calls :meth:`propose` per ``next_batch``, :meth:`substituted` for each
+    selected task it had to replace, :meth:`observe` per ``report``, :meth:`advance` per
+    ``advance``, :meth:`drain_adjustments` after each of those, :meth:`prefetch_targets` from its
+    prefetch workers and :meth:`diagnostics` for ``status()``. Exposure/coverage statistics and the
+    overfitting detector live in the teacher's state, which :meth:`state_dict` snapshots
+    (``docs/09``). Every method that changes state is driven by a logged session event, so replay
+    reproduces it. :class:`TeacherHooks` gives trivial defaults for the optional hooks.
     """
 
     def propose(
@@ -136,8 +141,27 @@ class Teacher(Protocol):
         """React to a new policy version (holdout cadence, exploration adjustment)."""
         ...
 
+    def substituted(self, selected: VariantSpec, delivered: VariantSpec) -> None:
+        """The session delivered ``delivered`` in place of the selected, unbuilt ``selected``.
+
+        Called while applying the ``batch_delivered`` event (live and on replay), so exposure
+        state can reflect what the trainer actually received.
+        """
+        ...
+
     def update_settings(self, config: TeacherConfig) -> None:
         """Apply new teacher settings mid-session (E-10); the session logs the change."""
+        ...
+
+    def drain_adjustments(self) -> list[ExplorationAdjustedPayload]:
+        """Exploration adjustments made since the last call (logged as ``exploration_adjusted``).
+
+        Derived from teacher state: replay drains them at the same points and discards them.
+        """
+        ...
+
+    def diagnostics(self) -> dict[str, JsonValue]:
+        """JSON diagnostics for ``session.status().teacher`` (e.g. train/holdout ability, gap)."""
         ...
 
     def state_dict(self) -> dict[str, JsonValue]:
@@ -147,3 +171,27 @@ class Teacher(Protocol):
     def load_state_dict(self, state: Mapping[str, JsonValue]) -> None:
         """Restore state produced by :meth:`state_dict`."""
         ...
+
+
+class TeacherHooks:
+    """Trivial defaults for the optional parts of :class:`Teacher`; mix into simple teachers.
+
+    No substitution bookkeeping, no exploration adjustments and empty diagnostics.
+    """
+
+    def substituted(self, selected: VariantSpec, delivered: VariantSpec) -> None:
+        """Ignore substitutions."""
+        return None
+
+    def drain_adjustments(self) -> list[ExplorationAdjustedPayload]:
+        """No adjustments."""
+        return []
+
+    def diagnostics(self) -> dict[str, JsonValue]:
+        """No diagnostics."""
+        return {}
+
+
+#: Builds a session's teacher from its context, initial settings and teacher seed (derived from
+#: the session seed). :func:`envloom.teacher.make_teacher` is the default.
+TeacherFactory = Callable[[TeacherContext, TeacherConfig, int], Teacher]

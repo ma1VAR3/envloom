@@ -7,8 +7,6 @@ from pydantic import BaseModel, Field
 from envloom.families.base import KnobDirection
 from envloom.sim import SyntheticFamily
 from envloom.teacher import KnobSpace
-from envloom.teacher.bandit import KNOB_DRIVEN_KINDS
-from envloom.workspace.ops import KNOB_DRIVEN_KINDS as WORKSPACE_KNOB_DRIVEN_KINDS
 
 
 class _Knobs(BaseModel):
@@ -69,7 +67,3 @@ def test_literal_levels_and_unbounded_ints() -> None:
     assert not any(name == "ratio" for name, _ in moves)  # floats are not moved
     far = space.normalize({"free": 5}) or {}
     assert ("free", 6) not in {(m.name, m.value) for m in space.moves(far)}
-
-
-def test_knob_driven_kinds_match_workspace() -> None:
-    assert KNOB_DRIVEN_KINDS == WORKSPACE_KNOB_DRIVEN_KINDS

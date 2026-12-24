@@ -33,7 +33,14 @@ from envloom.sim.curriculum import band_select
 from envloom.sim.family import MAX_UNITS, SyntheticFamily, stub_task_id
 from envloom.sim.student import SimulatedStudent
 from envloom.sim.world import SYNTHETIC_FAMILY, SimWorld, SyntheticKnobs
-from envloom.teacher.base import Candidate, Proposal, ProposalRequest, Teacher
+from envloom.teacher.base import (
+    Candidate,
+    Proposal,
+    ProposalRequest,
+    Teacher,
+    TeacherContext,
+    TeacherHooks,
+)
 
 __all__ = [
     "BandStubTeacher",
@@ -161,7 +168,7 @@ class SimTeacherContext:
         return self._specs[task_id]
 
 
-def random_spec(context: SimTeacherContext, repo_id: str, rng: np.random.Generator) -> VariantSpec:
+def random_spec(context: TeacherContext, repo_id: str, rng: np.random.Generator) -> VariantSpec:
     """A uniformly random valid synthetic spec (1..MAX_UNITS units, default knobs)."""
     units = context.units(repo_id, SYNTHETIC_FAMILY)
     k = int(rng.integers(1, MAX_UNITS + 1))
@@ -185,12 +192,12 @@ def random_spec(context: SimTeacherContext, repo_id: str, rng: np.random.Generat
     )
 
 
-class _BaselineTeacher:
-    """Shared no-op lifecycle of the baseline teachers."""
+class _BaselineTeacher(TeacherHooks):
+    """Shared no-op lifecycle of the baseline teachers (usable in sessions on synthetic pools)."""
 
     name = "baseline"
 
-    def __init__(self, context: SimTeacherContext, config: TeacherConfig | None = None) -> None:
+    def __init__(self, context: TeacherContext, config: TeacherConfig | None = None) -> None:
         self.context = context
         self.config = config or TeacherConfig()
 
@@ -251,7 +258,7 @@ class BandStubTeacher(_BaselineTeacher):
 
     def __init__(
         self,
-        context: SimTeacherContext,
+        context: TeacherContext,
         config: TeacherConfig | None = None,
         *,
         candidates_per_slot: int = 8,
