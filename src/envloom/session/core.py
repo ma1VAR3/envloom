@@ -112,6 +112,7 @@ __all__ = [
     "SessionConfigInput",
     "SessionTaskSource",
     "open_session",
+    "peek_session_status",
     "replay_session",
 ]
 
@@ -262,6 +263,7 @@ def open_session(
     teacher: TeacherFactory | None = None,
     holder: str | None = None,
     ability_prior: tuple[float, float] | None = None,
+    background: bool = True,
 ) -> "OnlineSession":
     """Create the session ``name`` or resume it (same name ⇒ resume; ``docs/08`` §1).
 
@@ -283,6 +285,9 @@ def open_session(
         ability_prior: ``(mean, sd)`` of the first policy version's ability on creation, e.g.
             ``ws.calibrated_ability(profile_id).prior()`` (cold start, ``docs/07`` §9); logged in
             the first ``policy_advanced`` event. Ignored on resume.
+        background: Keep ``teacher.prefetch.per_repo`` tasks building in the background. Pass
+            ``False`` for short-lived control calls (CLI ``pause``/``stop``) that should not start
+            builds; selected tasks are still built on demand by ``next_batch``.
 
     Raises:
         SessionLeaseError: If another writer holds the session.
@@ -325,7 +330,12 @@ def open_session(
             replayed += 1
             next_seq = event.seq + 1
         session = OnlineSession(
-            ws, record, engine, SessionLog(ws.storage, record.session_id, next_seq), lease
+            ws,
+            record,
+            engine,
+            SessionLog(ws.storage, record.session_id, next_seq),
+            lease,
+            background=background,
         )
         catalog.set_session_status(record.session_id, "open")
     except BaseException:
@@ -432,6 +442,79 @@ def replay_session(
     )
 
 
+def _status(
+    engine: SessionEngine,
+    record: SessionRecord,
+    *,
+    next_seq: int,
+    lease: LeaseStatus,
+    pending: int,
+) -> SessionStatus:
+    ready_by_pair: Counter[str] = Counter()
+    for task_id in engine.state.ready.values():
+        spec = engine.state.specs[task_id]
+        ready_by_pair[f"{spec.repo_id}/{spec.family}"] += 1
+    current = engine.state.policy_version or ""
+    return SessionStatus(
+        session_id=record.session_id,
+        name=record.name,
+        state=engine.session_state,
+        state_reason=engine.state.reason,
+        policy_version=current,
+        ability=engine.ability(),
+        calibration=engine.calibration("all"),
+        calibration_current_version=engine.calibration(f"v:{current}"),
+        groups=engine.groups_status(),
+        coverage=engine.coverage_status(),
+        holdout=engine.holdout_status(),
+        prefetch=PrefetchStatus(
+            pending=pending,
+            ready=len(engine.state.ready),
+            failed=engine.state.counters["materialize_failed"],
+            ready_by_pair=dict(sorted(ready_by_pair.items())),
+        ),
+        counts=engine.counts_status(),
+        budgets=engine.budget_status(),
+        next_seq=next_seq,
+        last_snapshot_seq=engine.state.last_snapshot_seq,
+        lease=lease,
+        teacher=engine.teacher_diagnostics(),
+    )
+
+
+def peek_session_status(
+    ws: "Workspace", name: str, *, teacher: TeacherFactory | None = None
+) -> SessionStatus:
+    """A session's status from storage alone, read-only (no lease, nothing written).
+
+    Restores the latest snapshot and applies the log tail, as resume does. ``lease`` reports the
+    current holder from the catalog (empty when nobody holds it); ``prefetch.pending`` is 0.
+
+    Raises:
+        NotFoundError: If there is no session called ``name``.
+    """
+    catalog = _session_catalog(ws)
+    record = _find_record(ws, catalog, name)
+    if record is None:
+        raise NotFoundError(f"no session named {name!r}")
+    engine = _build_engine(ws, record, _SessionFiles(ws, record), teacher or make_teacher)
+    next_seq = 0
+    snap = latest_snapshot(ws.storage, record.session_id)
+    if snap is not None:
+        next_seq = engine.load_snapshot(json.loads(snap[1]))
+    for event in iter_session_events(ws.storage, record.session_id, start_seq=next_seq):
+        engine.apply(event)
+        next_seq = event.seq + 1
+    holder, expires = catalog.session_lease(record.session_id)
+    return _status(
+        engine,
+        record,
+        next_seq=next_seq,
+        lease=LeaseStatus(holder=holder or "", expires_at=expires),
+        pending=0,
+    )
+
+
 # ---------------------------------------------------------------------------------------------
 # the live session
 # ---------------------------------------------------------------------------------------------
@@ -496,8 +579,11 @@ class OnlineSession:
         engine: SessionEngine,
         log: SessionLog,
         lease: LeaseKeeper,
+        *,
+        background: bool = True,
     ) -> None:
         self._ws = ws
+        self._background = background
         self.record = record
         self.engine = engine
         self._log = log
@@ -713,7 +799,7 @@ class OnlineSession:
     def _prefetch(self) -> None:
         engine = self.engine
         cfg = engine.teacher_config.prefetch
-        if cfg.per_repo <= 0 or engine.session_state != "active":
+        if not self._background or cfg.per_repo <= 0 or engine.session_state != "active":
             return
         ctx = engine.ctx
         pairs = {(r, f) for r in ctx.training_repos() for f in ctx.families(r)}
@@ -1021,36 +1107,12 @@ class OnlineSession:
     def status(self) -> SessionStatus:
         """Versioned status JSON (``docs/17`` §6 E-07; ``schemas/session_status.schema.json``)."""
         with self._lock:
-            engine = self.engine
-            ready_by_pair: Counter[str] = Counter()
-            for task_id in engine.state.ready.values():
-                spec = engine.state.specs[task_id]
-                ready_by_pair[f"{spec.repo_id}/{spec.family}"] += 1
-            current = engine.state.policy_version or ""
-            return SessionStatus(
-                session_id=self.session_id,
-                name=self.name,
-                state=engine.session_state,
-                state_reason=engine.state.reason,
-                policy_version=current,
-                ability=engine.ability(),
-                calibration=engine.calibration("all"),
-                calibration_current_version=engine.calibration(f"v:{current}"),
-                groups=engine.groups_status(),
-                coverage=engine.coverage_status(),
-                holdout=engine.holdout_status(),
-                prefetch=PrefetchStatus(
-                    pending=len(self.prefetcher.pending()),
-                    ready=len(engine.state.ready),
-                    failed=engine.state.counters["materialize_failed"],
-                    ready_by_pair=dict(sorted(ready_by_pair.items())),
-                ),
-                counts=engine.counts_status(),
-                budgets=engine.budget_status(),
+            return _status(
+                self.engine,
+                self.record,
                 next_seq=self._log.next_seq,
-                last_snapshot_seq=engine.state.last_snapshot_seq,
                 lease=LeaseStatus(holder=self._lease.holder, expires_at=self._lease.expires_at),
-                teacher=engine.teacher_diagnostics(),
+                pending=len(self.prefetcher.pending()),
             )
 
     def snapshot(self) -> str:

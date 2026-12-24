@@ -779,3 +779,120 @@ def generate_cmd(
         except EnvloomError as exc:
             _fail(exc)
     _echo_json(result)
+
+
+# --- online sessions (docs/08 §1.1) ---------------------------------------------------------------
+
+session_app = typer.Typer(help="Online sessions: create, inspect, pause/resume/stop and replay.")
+app.add_typer(session_app, name="session")
+
+NameOpt = Annotated[str, typer.Option("--name", help="Session name.")]
+ReasonOpt = Annotated[str, typer.Option(help="Reason recorded in the session log.")]
+
+
+def _status_json(ws: Workspace, name: str) -> None:
+    _echo_json(ws.session_status(name).model_dump(mode="json"))
+
+
+@session_app.command("start")
+def session_start(
+    name: NameOpt,
+    policy_version: Annotated[
+        str | None, typer.Option(help="Initial policy version (required to create).")
+    ] = None,
+    config: Annotated[
+        Path | None, typer.Option(help="Session settings YAML merged over the workspace config.")
+    ] = None,
+    seed: Annotated[int | None, typer.Option(min=0, help="Session seed.")] = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Create a session (or resume it: same name), then print its status JSON."""
+    with _open(workspace) as ws:
+        try:
+            with ws.session(
+                name, config=config, seed=seed, policy_version=policy_version, background=False
+            ):
+                pass
+            _status_json(ws, name)
+        except EnvloomError as exc:
+            _fail(exc)
+
+
+@session_app.command("status")
+def session_status(name: NameOpt, workspace: WorkspaceOpt = ".") -> None:
+    """Print a session's status JSON (read-only; works while a trainer holds the session)."""
+    with _open(workspace) as ws:
+        try:
+            _status_json(ws, name)
+        except EnvloomError as exc:
+            _fail(exc)
+
+
+@session_app.command("list")
+def session_list(workspace: WorkspaceOpt = ".") -> None:
+    """Sessions of the workspace as JSONL (ID, name, seed, created_at)."""
+    from envloom.catalog.base import SessionCatalog
+
+    with _open(workspace) as ws:
+        catalog = ws.catalog
+        records = catalog.list_sessions() if isinstance(catalog, SessionCatalog) else []
+    for record in records:
+        typer.echo(json.dumps(record.model_dump(mode="json"), sort_keys=True))
+
+
+def _control(name: str, workspace: str, action: str, reason: str) -> None:
+    with _open(workspace) as ws:
+        try:
+            with ws.session(name, background=False) as sess:
+                getattr(sess, action)(reason)
+            _status_json(ws, name)
+        except EnvloomError as exc:
+            _fail(exc)
+
+
+@session_app.command("pause")
+def session_pause(name: NameOpt, reason: ReasonOpt = "", workspace: WorkspaceOpt = ".") -> None:
+    """Stop proposing until ``resume`` (needs the session's lease)."""
+    _control(name, workspace, "pause", reason)
+
+
+@session_app.command("resume")
+def session_resume(name: NameOpt, reason: ReasonOpt = "", workspace: WorkspaceOpt = ".") -> None:
+    """Propose again after ``pause``."""
+    _control(name, workspace, "resume", reason)
+
+
+@session_app.command("stop")
+def session_stop(name: NameOpt, reason: ReasonOpt = "", workspace: WorkspaceOpt = ".") -> None:
+    """Stop proposing for good (late reports are still accepted)."""
+    _control(name, workspace, "stop", reason)
+
+
+def _replay(name: str, until_seq: int | None, workspace: str) -> None:
+    with _open(workspace) as ws:
+        try:
+            report = ws.replay_session(name, until_seq=until_seq)
+        except EnvloomError as exc:
+            _fail(exc)
+    _echo_json(report.model_dump(mode="json"))
+
+
+UntilOpt = Annotated[int | None, typer.Option(min=0, help="Replay events with seq below this.")]
+
+
+@session_app.command("replay")
+def session_replay(
+    name: NameOpt, until_seq: UntilOpt = None, workspace: WorkspaceOpt = "."
+) -> None:
+    """Recompute every decision from the session's event log; exits 2 on a mismatch."""
+    _replay(name, until_seq, workspace)
+
+
+@app.command("replay")
+def replay_cmd(
+    session: Annotated[str, typer.Option("--session", help="Session name.")],
+    until_seq: UntilOpt = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Reproduce a session's decisions from its event log (same as ``session replay``)."""
+    _replay(session, until_seq, workspace)

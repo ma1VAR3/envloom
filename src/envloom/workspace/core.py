@@ -60,6 +60,7 @@ from envloom.workspace.credentials import WorkspaceCredentials
 from envloom.workspace.difficulty import WorkspaceUnitInfo, model_updated_publisher
 
 if TYPE_CHECKING:
+    from envloom.schemas.session import SessionStatus
     from envloom.session.core import OnlineSession, ReplayReport
     from envloom.teacher.base import TeacherFactory
 
@@ -516,6 +517,7 @@ class Workspace:
         teacher: "TeacherFactory | None" = None,
         holder: str | None = None,
         ability_prior: tuple[float, float] | None = None,
+        background: bool = True,
     ) -> "OnlineSession":
         """Create or resume an online session; same name ⇒ resume (``docs/08`` §1).
 
@@ -534,7 +536,16 @@ class Workspace:
             teacher=teacher,
             holder=holder,
             ability_prior=ability_prior,
+            background=background,
         )
+
+    def session_status(
+        self, name: str, *, teacher: "TeacherFactory | None" = None
+    ) -> "SessionStatus":
+        """A session's status from storage, read-only (no lease); see ``peek_session_status``."""
+        from envloom.session.core import peek_session_status
+
+        return peek_session_status(self, name, teacher=teacher)
 
     def replay_session(
         self,
