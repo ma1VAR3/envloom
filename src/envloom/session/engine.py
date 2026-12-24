@@ -69,9 +69,11 @@ __all__ = [
 _log = logging.getLogger(__name__)
 
 #: Whether the difficulty model learns from eval-only (held-out probe) rollouts [DEFAULT: no].
-#: The teacher's overfitting detector compares probe outcomes with feature-prior predictions for
-#: held-out units, which learning from them would contaminate. This conflicts with ``docs/06``
-#: §2.4 and is settled at integration (TODO-integration); the teacher always sees them.
+#: The teacher's overfitting detector measures the train/holdout gap as the offset of probe outcomes
+#: from predictions that know nothing about the held-out repos and modules. A model that learned
+#: from probes absorbs that offset into its repo offsets (docs/06 §2.3) at every round, even with
+#: predictions stored before each observation (tested at integration: the measured gap stayed near
+#: zero while the true gap grew to 1.4 logits). Recorded as a deviation in docs/06 §2.4.
 LEARN_FROM_EVAL_ONLY = False
 
 

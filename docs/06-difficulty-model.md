@@ -80,10 +80,18 @@ prior; versions within one training run form a random-walk chain. A user MAY dec
 - Binary/fraction rewards are deterministic functions of the above for our families, so they add no extra
   likelihood; for opaque tasks the reward is the observation.
 - Rollouts with `infra_error` are **excluded** ([D-18](00-vision-and-decisions.md#d-18)).
-- Eval-only probes (`is_eval_only`) are used like any other observation (they are the cleanest data).
-  **Phase 3 deviation [DEFAULT, to settle at teacher integration]:** online sessions currently do *not* pass
-  eval-only results to the model (`envloom.session.engine.LEARN_FROM_EVAL_ONLY = False`), because the teacher's
-  overfitting detector compares probe outcomes with feature-prior predictions for held-out units.
+- Eval-only probes (`is_eval_only`) are the cleanest data, but **online sessions do not pass them to the model**
+  [DEFAULT, deviation settled at Phase 3 integration; `envloom.session.engine.LEARN_FROM_EVAL_ONLY = False`]. The
+  teacher's overfitting detector ([07 §5](07-teacher-sampler.md#overfitting-detector)) measures the train/holdout
+  gap as the offset of probe outcomes from predictions that know nothing about the held-out repos and modules.
+  A model that learns from probes absorbs that offset into the held-out repo offsets `ρ` (§2.3) at every probe
+  round. A prequential variant (the teacher stores each probe's prediction before any of its results is
+  observed, and the model then learns from them) was tried and rejected: on the detector test world (6 repos, one
+  held out, no transfer), the measured gap stayed within ±0.5 logits around zero with no trend while the true
+  gap grew from 0 to 1.4 logits, so exploration never widened; without probe learning the estimates track the
+  gap and the detector fires. Probe results still reach the teacher, the catalog, the event log and the
+  session's calibration report (`status().holdout`). Offline fits (calibration, `envloom.difficulty.replay`) use
+  every observation. Revisit if the detector gets its own holdout-blind estimator.
 
 ## 3. Inference
 

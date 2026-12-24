@@ -139,12 +139,16 @@ Choices made when implementing `BanditTeacher` (`envloom.teacher.bandit`); each 
 reason.
 
 **Contract.** The teacher is built over a `TeacherContext` (`envloom.teacher.base`) and never touches storage,
-the catalog or sandboxes. Extras beyond the `Teacher` protocol: `drain_adjustments()` returns the
-`exploration_adjusted` payloads for the session to log, `diagnostics()` a JSON status (θ_train, θ_holdout, gap,
-gap rate, exploration multiplier, probe due), `holdout_plan()` the current split. `propose` draws one 63-bit
+the catalog or sandboxes; sessions and batch generation build it with `envloom.teacher.make_teacher(context,
+config, seed)`. Protocol hooks: `drain_adjustments()` returns the `exploration_adjusted` payloads for the session
+to log, `diagnostics()` a JSON status (θ_train, θ_holdout, gap, gap rate, exploration multiplier, probe due),
+`substituted(selected, delivered)` moves one exposure (reuse count, unit/repo/module novelty, the repo/family
+window) from a selected spec to the ready task the session delivered in its place. Extra: `holdout_plan()` the
+current split. `propose` draws one 63-bit
 seed from the passed `rng`; the posterior draw, search, tie-breaks, probes and the scored-record sample use
 generators derived from it, and `Proposal.rng_path` is `teacher/<seed hex>`. Exposure is counted when a task is
-proposed (one group per selection), so `observe` only feeds the overfitting detector.
+proposed (one group per selection) and corrected by `substituted`, so `observe` only feeds the overfitting
+detector.
 
 **Knob normalization.** Teacher specs always carry every knob of the family's knob schema with defaults filled
 in (`knob_schema().model_validate(knobs).model_dump(mode="json")`, `None` values dropped). Archive and ready
@@ -211,7 +215,8 @@ adding units never moves others across the split. Probes are due at the first pr
 when `include_eval_probes` is set: `holdout.probes` unit-disjoint variants of held-out units (search from
 `4 × probes` seeds plus archived held-out tasks) closest to the band center by `p_mean`. The **session must not
 pass eval-only results to `DifficultyModel.observe`**: the detector compares probe outcomes with predictions
-that use only the feature prior for held-out units. Per probe round (closed on `advance`, ≥ 8 unit outcomes),
+that use only the feature prior for held-out units (a prequential alternative was tested and rejected, see
+[06 §2.4](06-difficulty-model.md)). Per probe round (closed on `advance`, ≥ 8 unit outcomes),
 a MAP fit of a logit offset `δ` (prior N(0, 1)) over unit outcomes against `predict_units` marginals (task
 rewards against `reward_mean` for models without it) gives `θ_holdout = θ_train + δ`, gap `= −δ`. The gap
 slope per 1k steps over the last 4 estimates drives the multiplier `m`: above `gap_tolerance_per_1k` it is

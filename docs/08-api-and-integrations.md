@@ -108,8 +108,10 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   the workspace config) and `seed` are frozen at creation; on resume they must be omitted or equal. A different
   `policy_version` on resume is recorded as an `advance` with zero steps. The default seed is derived from the
   workspace seed and the session name, so two sessions with the same seed and inputs decide identically.
-- **Teacher.** `teacher=` is a factory `(TeacherContext, TeacherConfig) -> Teacher` (contract in
-  `envloom.teacher.base`); pass the same one on resume and replay. The session builds the workspace-backed
+- **Teacher.** `teacher=` is a factory `(TeacherContext, TeacherConfig, seed) -> Teacher` (contract in
+  `envloom.teacher.base`; `seed` is derived from the session seed); the default is
+  `envloom.teacher.make_teacher`, the bandit teacher of [07](07-teacher-sampler.md). Pass the same factory on
+  resume and replay. The session builds the workspace-backed
   `TeacherContext`; the teacher's view (training/holdout repos, eligible families per repo, goal, initial
   archive) is frozen at creation in `sessions/<id>/context.json`, so later repo or asset changes do not alter a
   running session. The family mix is resolved from `teacher.families_mix` or the goal on every call, so it
@@ -126,10 +128,9 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   `ref` (storage key `tasks/<task_id>`), `group_size`, `is_eval_only`, `metadata` (`variant_id`, `repo_id`,
   `family`, `unit_ids`, `policy_version`, `session_id`, `request_id`, `substituted_for` if substituted).
 - **`report(results)`**: the difficulty model learns first, then `Teacher.observe` sees the usable results.
-  Eval-only probe results go to the teacher (its overfitting detector compares them with feature-prior
-  predictions for held-out units) but, for now, not to the difficulty model
-  (`envloom.session.engine.LEARN_FROM_EVAL_ONLY = False` [DEFAULT]; this departs from
-  [06 §2.4](06-difficulty-model.md) and is settled when the real teacher is integrated).
+  Eval-only probe results go to the teacher (its overfitting detector compares them with predictions that
+  know nothing about held-out repos) but not to the difficulty model
+  (`envloom.session.engine.LEARN_FROM_EVAL_ONLY = False` [DEFAULT]; reason in [06 §2.4](06-difficulty-model.md)).
   Rollouts with `infra_error` are counted but never learned from (D-18); a result is attributed to its own
   `policy_version`, however late it arrives (D-19); an already reported `rollout_id` is ignored and counted as
   a duplicate; an unknown task ID fails the whole call without recording anything. `trajectory_ref` must be
@@ -149,11 +150,14 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   holdout probes and the train/holdout residual gap; prefetch pending/ready/failed; counters; budgets; log
   position; lease; and `teacher`, the teacher's own `diagnostics()` (e.g. train/holdout ability and gap) if it
   provides that optional method.
-- **Teacher hooks.** Besides the `Teacher` protocol the session calls two optional methods if present:
-  `drain_adjustments()` after every `propose`, `observe` and `advance` (each item, an
-  `ExplorationAdjustedPayload` or its dict, is logged as an `exploration_adjusted` event) and `diagnostics()`
-  for `status()`. Materialized held-out probe tasks appear in `TeacherContext.archive()` so the teacher can look
-  its probes up; the session never delivers them in training batches.
+- **Teacher hooks.** Besides `propose`/`observe`/`advance`/`prefetch_targets`, the `Teacher` protocol has
+  `substituted(selected, delivered)` (called while applying `batch_delivered`, live and on replay, for every
+  substituted slot, so exposure state follows what was delivered), `drain_adjustments()` (called after every
+  `propose`, `observe` and `advance`; each `ExplorationAdjustedPayload` is logged as `exploration_adjusted`)
+  and `diagnostics()` (JSON for `status().teacher`). `envloom.teacher.TeacherHooks` gives trivial defaults.
+  Materialized held-out probe tasks appear in `TeacherContext.archive()` so the teacher can look its probes up;
+  the session never delivers them in training batches. Context units leave out knob-driven kinds
+  (`envloom.families.base.KNOB_DRIVEN_KINDS`).
 - **Events.** Every session event carries `session_id` and the log's own `seq`, and is delivered to the
   workspace's sinks (`ws.subscribe`). `model_updated` events of a session's model are derived and go to the
   workspace bus only (workspace sequence numbers).
