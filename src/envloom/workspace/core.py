@@ -25,7 +25,7 @@ from envloom.calibration import (
 from envloom.catalog.base import Catalog
 from envloom.catalog.sql import expand_catalog_url
 from envloom.config.loading import deep_merge, load_config
-from envloom.config.models import BackendRef, DifficultyConfig, EnvloomConfig
+from envloom.config.models import BackendRef, DifficultyConfig, EnvloomConfig, Goal
 from envloom.difficulty.info import CompositionName
 from envloom.difficulty.irt import IrtModel
 from envloom.difficulty.prior import GlobalPrior, load_global_prior, save_global_prior
@@ -515,6 +515,7 @@ class Workspace:
         policy_version: str | None = None,
         teacher: "TeacherFactory | None" = None,
         holder: str | None = None,
+        ability_prior: tuple[float, float] | None = None,
     ) -> "OnlineSession":
         """Create or resume an online session; same name ⇒ resume (``docs/08`` §1).
 
@@ -532,6 +533,7 @@ class Workspace:
             policy_version=policy_version,
             teacher=teacher,
             holder=holder,
+            ability_prior=ability_prior,
         )
 
     def replay_session(
@@ -624,6 +626,59 @@ class Workspace:
             repo_ids=repo_ids,
             design=design,
             runner=self.runner,
+            run_id=run_id,
+            force=force,
+        )
+
+    def generate(
+        self,
+        profile: TargetProfile,
+        n: int,
+        *,
+        band: tuple[float, float] | None = None,
+        goal: Goal | None = None,
+        families: Sequence[str] | None = None,
+        budget_usd: float | None = None,
+        rollouts_per_task: int | None = None,
+        batch_size: int | None = None,
+        max_rounds: int | None = None,
+        margin: float = 0.1,
+        teacher: "TeacherFactory | None" = None,
+        run_id: str | None = None,
+        force: bool = False,
+    ) -> JobHandle:
+        """Generate ``n`` calibrated tasks in the band for a fixed profile, as a job (D-34).
+
+        Runs the teacher against the profile in a dedicated session (``generate-<run_id>``):
+        propose, roll out with :meth:`rollout_runner` (``rollouts_per_task`` per task, default
+        ``calibration.rollouts_per_task``), update the model, until ``n`` built tasks have a 90%
+        interval inside ``band`` widened by ``margin`` [DEFAULT 0.1], or the budget is spent. The
+        model starts from :meth:`calibrated_ability` when the profile was calibrated. The job's
+        result is a :class:`~envloom.session.generate.GenerateResult` (JSON) listing the tasks
+        with their estimates. Pass the ``run_id`` of an earlier run to resume it. See
+        :mod:`envloom.session.generate`.
+
+        Raises:
+            ConfigError: Without ``budget_usd``.
+            BudgetExceededError: If the upper estimate exceeds the budget (or prices are
+                unknown) and ``force`` is false.
+        """
+        from envloom.session.generate import start_generate
+
+        return start_generate(
+            self,
+            profile,
+            n,
+            band=band,
+            goal=goal,
+            families=families,
+            budget_usd=budget_usd,
+            rollouts_per_task=rollouts_per_task,
+            batch_size=batch_size,
+            max_rounds=max_rounds,
+            margin=margin,
+            runner=self.runner,
+            teacher=teacher,
             run_id=run_id,
             force=force,
         )

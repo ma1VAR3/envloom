@@ -4,7 +4,9 @@ from envloom.calibration.design import (
     AnchorDesign,
     CalibrationDesign,
     CalibrationPlan,
+    TeacherDesign,
     calibration_pairs,
+    default_design,
 )
 from envloom.calibration.run import (
     CALIBRATION_PREFIX,
@@ -25,8 +27,10 @@ __all__ = [
     "CalibrationPlan",
     "CalibrationResult",
     "CalibrationTaskSummary",
+    "TeacherDesign",
     "calibration_key",
     "calibration_pairs",
+    "default_design",
     "latest_calibration",
     "list_calibrations",
     "make_calibration_id",

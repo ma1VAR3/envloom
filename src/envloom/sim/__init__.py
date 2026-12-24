@@ -15,6 +15,8 @@ onboarding or an agent, against known ground truth:
 * :class:`SimTeacherContext` and :func:`run_teacher_loop` — any teacher (``docs/07``) against a
   simulated student without a workspace, with :class:`UniformTeacher` and :class:`BandStubTeacher`
   as baselines (:mod:`envloom.sim.teaching`).
+* :class:`SimulatedRunner` — a rollout runner backed by a simulated student, for batch generation
+  and runner-driven sessions on synthetic workspaces.
 * :func:`create_synthetic_workspace` — an ordinary workspace populated with a world through the
   ``synthetic`` family plugin (:class:`SyntheticFamily`, registered as an entry point).
 
@@ -41,6 +43,7 @@ from envloom.sim.family import (
     render_stub_task,
     stub_task_id,
 )
+from envloom.sim.runner import SimulatedRunner
 from envloom.sim.student import (
     FixedCurve,
     LearningCurve,
@@ -95,6 +98,7 @@ __all__ = [
     "SimTarget",
     "SimTeacherContext",
     "SimWorld",
+    "SimulatedRunner",
     "SimulatedStudent",
     "StudentConfig",
     "SyntheticConfig",

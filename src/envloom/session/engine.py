@@ -216,6 +216,16 @@ class EngineState:
         )
 
 
+def _ability_prior(metadata: Mapping[str, JsonValue]) -> tuple[float | None, float | None]:
+    """``metadata["ability_prior"] = [mean, sd]`` of a chain-starting ``policy_advanced``."""
+    prior = metadata.get("ability_prior")
+    if isinstance(prior, list) and len(prior) == 2:
+        mean, sd = prior
+        if isinstance(mean, int | float) and isinstance(sd, int | float) and sd > 0:
+            return float(mean), float(sd)
+    return None, None
+
+
 def _payload_bytes(payload: Any) -> bytes:
     return canonical_json(payload.model_dump(mode="json"))
 
@@ -414,7 +424,10 @@ class SessionEngine:
         if isinstance(event, PolicyAdvancedEvent):
             p = event.payload
             if p.parent_version is None:
-                self.model.advance(p.policy_version, 0, new_chain=True)
+                mean, sd = _ability_prior(p.metadata)
+                self.model.advance(
+                    p.policy_version, 0, new_chain=True, prior_mean=mean, prior_sd=sd
+                )
             else:
                 self.model.advance(p.policy_version, p.train_steps_since_prev, p.parent_version)
             self.teacher.advance(p.policy_version, p.train_steps_since_prev, self.model)

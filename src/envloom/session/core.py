@@ -261,6 +261,7 @@ def open_session(
     policy_version: str | None = None,
     teacher: TeacherFactory | None = None,
     holder: str | None = None,
+    ability_prior: tuple[float, float] | None = None,
 ) -> "OnlineSession":
     """Create the session ``name`` or resume it (same name ⇒ resume; ``docs/08`` §1).
 
@@ -279,6 +280,9 @@ def open_session(
             :func:`envloom.teacher.make_teacher`, the bandit teacher); pass the same one on
             resume and replay.
         holder: Lease holder ID (default: unique per session object).
+        ability_prior: ``(mean, sd)`` of the first policy version's ability on creation, e.g.
+            ``ws.calibrated_ability(profile_id).prior()`` (cold start, ``docs/07`` §9); logged in
+            the first ``policy_advanced`` event. Ignored on resume.
 
     Raises:
         SessionLeaseError: If another writer holds the session.
@@ -328,7 +332,12 @@ def open_session(
         lease.stop(release=True)
         raise
     try:
-        session._start(created=created, policy_version=policy_version, replayed=replayed)
+        session._start(
+            created=created,
+            policy_version=policy_version,
+            replayed=replayed,
+            ability_prior=ability_prior,
+        )
     except BaseException:
         session._abort()
         raise
@@ -355,7 +364,7 @@ def _create_files(
         tool_version=__version__,
         created_at=datetime.now(UTC),
     )
-    manifest = build_manifest(ws, lambda: catalog.list_tasks(status="valid"))
+    manifest = build_manifest(ws, lambda: catalog.list_tasks(status="valid"), goal=cfg.goal)
     check_manifest_repos(manifest)
     sid = record.session_id
     # Write-once files first, then the catalog row, which is the commit point (docs/17 §2.1).
@@ -543,7 +552,14 @@ class OnlineSession:
         return SessionTaskSource(self)
 
     # ------------------------------------------------------------------ plumbing
-    def _start(self, *, created: bool, policy_version: str | None, replayed: int) -> None:
+    def _start(
+        self,
+        *,
+        created: bool,
+        policy_version: str | None,
+        replayed: int,
+        ability_prior: tuple[float, float] | None = None,
+    ) -> None:
         with self._op():
             self._emit(
                 SessionStartedEvent,
@@ -557,9 +573,14 @@ class OnlineSession:
             )
             if created:
                 assert policy_version is not None
+                metadata: dict[str, JsonValue] = {}
+                if ability_prior is not None:
+                    metadata["ability_prior"] = [float(ability_prior[0]), float(ability_prior[1])]
                 self._emit(
                     PolicyAdvancedEvent,
-                    PolicyAdvancedPayload(policy_version=policy_version, train_steps_since_prev=0),
+                    PolicyAdvancedPayload(
+                        policy_version=policy_version, train_steps_since_prev=0, metadata=metadata
+                    ),
                 )
             elif policy_version is not None and policy_version != self.policy_version:
                 self._advance(policy_version, 0)

@@ -3,8 +3,9 @@
 A :class:`CalibrationDesign` turns a :class:`CalibrationPlan` into variant specs. The default,
 :class:`AnchorDesign`, is deterministic: anchors are spread round-robin over every
 (accepted repo, eligible family) pair and cycle through ``plan.sizes`` units per task, so a small
-run already covers repos, families and difficulty levels. A teacher-backed design (choosing
-anchors near the frontier of the current estimate) plugs in through the same protocol.
+run already covers repos, families and difficulty levels. :class:`TeacherDesign` asks the teacher
+(``docs/07``) for anchors at the frontier of the current estimate, for the presets
+``frontier_eval`` and ``sft_harvest``.
 """
 
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -15,12 +16,20 @@ from envloom.errors import ConfigError, EnvloomError
 from envloom.families.registry import list_families
 from envloom.schemas._base import VersionedRecord
 from envloom.schemas.variant import VariantSpec
-from envloom.seeding import derive_seed
+from envloom.seeding import derive_seed, make_rng
 
 if TYPE_CHECKING:
+    from envloom.teacher.base import TeacherFactory
     from envloom.workspace.core import Workspace
 
-__all__ = ["AnchorDesign", "CalibrationDesign", "CalibrationPlan", "calibration_pairs"]
+__all__ = [
+    "AnchorDesign",
+    "CalibrationDesign",
+    "CalibrationPlan",
+    "TeacherDesign",
+    "calibration_pairs",
+    "default_design",
+]
 
 
 class CalibrationPlan(VersionedRecord):
@@ -130,3 +139,88 @@ class AnchorDesign:
             if fresh:
                 return fresh[0]
         return None
+
+
+class TeacherDesign:
+    """Anchors chosen by the teacher at the profile's current frontier (``docs/07`` §2, §9).
+
+    Builds a one-off teacher over every (accepted repo, eligible family) pair the plan allows,
+    with the preset as its ``objective`` (``frontier_eval``: most informative tasks around
+    p = 0.5; ``sft_harvest``: band (0.3, 0.9)), no holdout probes, and a fresh difficulty model
+    whose ability prior is the profile's latest calibration (else the population prior). One
+    proposal of ``plan.n_tasks`` is the design. Deterministic for the plan's seed.
+
+    Args:
+        teacher: Teacher factory (default :func:`envloom.teacher.make_teacher`).
+    """
+
+    presets = frozenset({"frontier_eval", "sft_harvest"})
+
+    def __init__(self, teacher: "TeacherFactory | None" = None) -> None:
+        self._teacher = teacher
+
+    def select(self, ws: "Workspace", plan: CalibrationPlan) -> list[VariantSpec]:
+        """Ask the teacher for ``plan.n_tasks`` specs (see the class docstring)."""
+        from envloom.session.context import WorkspaceTeacherContext, build_manifest
+        from envloom.teacher import Candidate, ProposalRequest, make_teacher
+
+        if plan.preset not in self.presets:
+            raise ConfigError(
+                f"TeacherDesign supports the presets {sorted(self.presets)}, not {plan.preset!r}"
+            )
+        pairs = calibration_pairs(ws, plan)
+        if not pairs:
+            raise EnvloomError(
+                "no (repo, family) pair to calibrate on: accept repositories and build assets"
+            )
+        allowed: dict[str, list[str]] = {}
+        for repo_id, family in pairs:
+            allowed.setdefault(repo_id, []).append(family)
+        # Fresh variants only (empty archive): anchors measure the frontier, not old tasks.
+        manifest = build_manifest(ws, list).model_copy(
+            update={
+                "training_repos": sorted(allowed),
+                "holdout_repos": [],
+                "eligible": {r: sorted(f) for r, f in sorted(allowed.items())},
+            }
+        )
+        cfg = ws.config.teacher.model_copy(
+            update={
+                "objective": plan.preset,
+                "holdout": ws.config.teacher.holdout.model_copy(update={"probes": 0}),
+                "families_mix": dict.fromkeys(sorted({f for _, f in pairs}), 1.0),
+            }
+        )
+        empty: list[Candidate] = []
+        context = WorkspaceTeacherContext(
+            ws, manifest, teacher_config=lambda: cfg, archive=lambda: empty, ready=lambda: empty
+        )
+        factory = self._teacher or make_teacher
+        teacher = factory(context, cfg, derive_seed(plan.seed, "calibrate", "teacher"))
+        model = ws.difficulty_model(
+            seed=derive_seed(plan.seed, "calibrate", "design"), publish_events=False
+        )
+        latest = ws.calibrated_ability(plan.profile_id)
+        prior = latest.prior() if latest is not None else None
+        model.advance(
+            plan.policy_version,
+            0,
+            new_chain=True,
+            prior_mean=prior[0] if prior else None,
+            prior_sd=prior[1] if prior else None,
+        )
+        request = ProposalRequest(
+            request_id="calibrate",
+            n=plan.n_tasks,
+            policy_version=plan.policy_version,
+            include_eval_probes=False,
+        )
+        proposal = teacher.propose(request, model, make_rng(plan.seed, "calibrate", "propose"))
+        return [c.spec for c in proposal.selected]
+
+
+def default_design(preset: str | None) -> CalibrationDesign:
+    """The built-in design for a preset: :class:`TeacherDesign` for its presets, else anchors."""
+    if preset is not None and preset in TeacherDesign.presets:
+        return TeacherDesign()
+    return AnchorDesign()

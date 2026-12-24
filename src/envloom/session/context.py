@@ -73,12 +73,15 @@ def _digest(units: Sequence[Unit]) -> str:
     return hashlib.sha256("\n".join(sorted(u.unit_id for u in units)).encode()).hexdigest()
 
 
-def build_manifest(ws: "Workspace", list_tasks: Callable[[], list[Task]]) -> ContextManifest:
+def build_manifest(
+    ws: "Workspace", list_tasks: Callable[[], list[Task]], *, goal: Goal | None = None
+) -> ContextManifest:
     """Freeze the teacher's view of ``ws`` for a new session.
 
     Args:
         ws: The workspace.
         list_tasks: Returns the catalog's valid tasks (the archive candidates).
+        goal: The session's goal (default: the workspace's ``goal``).
     """
     repos = ws.catalog.list_repos(status="accepted")
     training = sorted(r.repo_id for r in repos if not r.holdout)
@@ -104,7 +107,7 @@ def build_manifest(ws: "Workspace", list_tasks: Callable[[], list[Task]]) -> Con
         ):
             archive.append(task.task_id)
     return ContextManifest(
-        goal=ws.config.goal,
+        goal=ws.config.goal if goal is None else goal,
         training_repos=training,
         holdout_repos=holdout,
         eligible=eligible,

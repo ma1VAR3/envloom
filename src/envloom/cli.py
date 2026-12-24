@@ -727,3 +727,55 @@ def calibrations_cmd(
                 sort_keys=True,
             )
         )
+
+
+# --- batch generation (docs/17 §1, D-34) ----------------------------------------------------------
+
+
+@app.command("generate")
+def generate_cmd(
+    profile: Annotated[Path, typer.Option(help="Target profile YAML/JSON.")],
+    n: Annotated[int, typer.Option("-n", "--n", min=1, help="Tasks to generate.")],
+    budget_usd: Annotated[float | None, typer.Option(min=0.0, help="Budget in USD.")] = None,
+    band: Annotated[
+        tuple[float, float] | None,
+        typer.Option(help="Pass-rate band LO HI (default: teacher.band)."),
+    ] = None,
+    goal: Annotated[str | None, typer.Option(help="Goal (default: the workspace's).")] = None,
+    family: Annotated[list[str] | None, typer.Option(help="Family (repeatable).")] = None,
+    rollouts: Annotated[int | None, typer.Option(min=1, help="Rollouts per task.")] = None,
+    batch_size: Annotated[int | None, typer.Option(min=1, help="Tasks per round.")] = None,
+    margin: Annotated[
+        float, typer.Option(min=0.0, max=0.5, help="Band widening for 'confidently in band'.")
+    ] = 0.1,
+    run_id: Annotated[str | None, typer.Option(help="Resume this generation run.")] = None,
+    force: Annotated[bool, typer.Option(help="Start even if over budget.")] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Generate N calibrated tasks inside the band for a fixed profile (blocks; JSON result)."""
+    from typing import get_args
+
+    from envloom.config.models import Goal
+
+    if goal is not None and goal not in get_args(Goal):
+        raise typer.BadParameter(f"goal must be one of {list(get_args(Goal))}", param_hint="--goal")
+    with _open(workspace) as ws:
+        try:
+            job = ws.generate(
+                load_target_profile(profile),
+                n,
+                band=band,
+                goal=cast(Goal, goal) if goal is not None else None,
+                families=family,
+                budget_usd=budget_usd,
+                rollouts_per_task=rollouts,
+                batch_size=batch_size,
+                margin=margin,
+                run_id=run_id,
+                force=force,
+            )
+            typer.echo(f"generation job {job.job_id} started", err=True)
+            result = job.wait()
+        except EnvloomError as exc:
+            _fail(exc)
+    _echo_json(result)

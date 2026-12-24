@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING
 from pydantic import JsonValue
 
 from envloom.calibration import (
-    AnchorDesign,
     CalibrationDesign,
     CalibrationPlan,
     CalibrationResult,
+    default_design,
     list_calibrations,
     make_calibration_id,
     run_calibration,
@@ -230,7 +230,7 @@ def start_calibration(
         )
     enforce_budget(estimate, force=force)
     used = runner or build_runner(ws, budget=RolloutBudget(budget))
-    chosen = design or AnchorDesign()
+    chosen = design or default_design(plan.preset)
     wave = min(ws.config.runner.max_concurrency, ws.config.resources.max_parallel_containers)
 
     def job(reporter: JobReporter) -> JsonValue:
