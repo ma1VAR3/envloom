@@ -5,7 +5,8 @@ import pytest
 from envloom.config.models import TeacherConfig
 from envloom.errors import EnvloomError
 from envloom.session.context import _fallback_family_mix, resolve_family_mix
-from envloom.session.trajectories import check_trajectory_ref, trajectory_key
+from envloom.schemas.trajectory import trajectory_key
+from envloom.session.trajectories import check_trajectory_ref
 from envloom.sim import SYNTHETIC_FAMILY
 from tests.session.conftest import WsFactory, open_stub
 
@@ -41,8 +42,10 @@ def test_trajectory_ref_convention() -> None:
         with pytest.raises(EnvloomError, match="trajectory_ref"):
             check_trajectory_ref(bad, "s-ABC", "r-1")
     for bad_id in ("../x", ".hidden", "a@b", "a+b", "x" * 201, ""):
-        with pytest.raises(EnvloomError, match="rollout_id"):
+        with pytest.raises(ValueError):
             trajectory_key("s-ABC", bad_id)
+        with pytest.raises(EnvloomError, match="trajectory_ref"):
+            check_trajectory_ref(f"trajectories/s-ABC/{bad_id}.json", "s-ABC", bad_id)
     assert trajectory_key("s-ABC", "x" * 200).endswith(".json")
 
 

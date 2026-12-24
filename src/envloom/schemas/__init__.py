@@ -19,7 +19,7 @@ from envloom.schemas.repo import RepoProfile
 from envloom.schemas.rollout import RolloutResult, RolloutUnit
 from envloom.schemas.session import SessionRecord, SessionStatus
 from envloom.schemas.task import GateResult, Task
-from envloom.schemas.trajectory import Trajectory
+from envloom.schemas.trajectory import Trajectory, is_trajectory_key, trajectory_key
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantOrigin, VariantSpec
 from envloom.schemas.verifier import VerifierOutput
@@ -49,6 +49,8 @@ __all__ = [
     "VariantOrigin",
     "VariantSpec",
     "VerifierOutput",
+    "is_trajectory_key",
+    "trajectory_key",
     "export_json_schemas",
     "json_schemas",
 ]

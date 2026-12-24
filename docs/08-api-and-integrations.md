@@ -134,7 +134,7 @@ ws.replay_session("grpo-01", teacher=factory)   # recompute every decision from 
   `policy_version`, however late it arrives (D-19); an already reported `rollout_id` is ignored and counted as
   a duplicate; an unknown task ID fails the whole call without recording anything. `trajectory_ref` must be
   `None`, an external URI (`scheme://...`, passed through) or `trajectories/<session_id>/<rollout_id>.json`
-  in workspace storage (E-11, `envloom.session.trajectory_key`). Verifier `signals` travel with each result
+  in workspace storage (E-11, `envloom.schemas.trajectory_key`). Verifier `signals` travel with each result
   into the `rollouts_reported` event (E-12). Results are also indexed in the catalog.
 - **Budgets** (`session.budgets.max_rollouts`, `max_cost_usd`, counted over every reported rollout and
   `usage.cost_usd`): when one is reached the session logs `budget_exhausted` and stops proposing; reports are

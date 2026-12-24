@@ -12,7 +12,7 @@ from envloom.session.core import (
     replay_session,
 )
 from envloom.session.engine import TeacherFactory
-from envloom.session.trajectories import check_trajectory_ref, trajectory_key
+from envloom.session.trajectories import check_trajectory_ref
 
 __all__ = [
     "BatchStatus",
@@ -27,5 +27,4 @@ __all__ = [
     "check_trajectory_ref",
     "open_session",
     "replay_session",
-    "trajectory_key",
 ]

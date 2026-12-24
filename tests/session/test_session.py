@@ -21,7 +21,7 @@ from envloom.schemas.session import SessionStatus
 from envloom.session import Session, TaskSource
 from envloom.session.base import TaskBatch
 from envloom.session.log import events_prefix, iter_session_events
-from envloom.session.trajectories import trajectory_key
+from envloom.schemas.trajectory import trajectory_key
 from envloom.workspace import Workspace
 from tests.session.conftest import (
     SYNC,
