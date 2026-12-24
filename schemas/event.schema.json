@@ -1,5 +1,199 @@
 {
   "$defs": {
+    "BatchDeliveredEvent": {
+      "additionalProperties": false,
+      "description": "A session delivered tasks for a proposal (after substitutions, ``docs/07`` \u00a77).",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/BatchDeliveredPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "batch_delivered",
+          "default": "batch_delivered",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "BatchDeliveredEvent",
+      "type": "object"
+    },
+    "BatchDeliveredPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``batch_delivered``: what ``next_batch`` actually handed to the trainer.",
+      "properties": {
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "requested": {
+          "minimum": 0,
+          "title": "Requested",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "full",
+            "partial",
+            "empty"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/DeliveredTask"
+          },
+          "title": "Tasks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "request_id",
+        "requested",
+        "tasks",
+        "status"
+      ],
+      "title": "BatchDeliveredPayload",
+      "type": "object"
+    },
+    "BudgetExhaustedEvent": {
+      "additionalProperties": false,
+      "description": "A session budget was reached; the session stops proposing tasks (E-08).",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/BudgetExhaustedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "budget_exhausted",
+          "default": "budget_exhausted",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "BudgetExhaustedEvent",
+      "type": "object"
+    },
+    "BudgetExhaustedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``budget_exhausted``.",
+      "properties": {
+        "budget": {
+          "enum": [
+            "max_rollouts",
+            "max_cost_usd"
+          ],
+          "title": "Budget",
+          "type": "string"
+        },
+        "limit": {
+          "minimum": 0.0,
+          "title": "Limit",
+          "type": "number"
+        },
+        "used": {
+          "minimum": 0.0,
+          "title": "Used",
+          "type": "number"
+        }
+      },
+      "required": [
+        "budget",
+        "limit",
+        "used"
+      ],
+      "title": "BudgetExhaustedPayload",
+      "type": "object"
+    },
     "CandidateRecord": {
       "additionalProperties": false,
       "description": "A scored candidate as recorded in a proposal (``docs/07`` \u00a73, \u00a78).",
@@ -72,6 +266,44 @@
       "title": "CandidateRecord",
       "type": "object"
     },
+    "DeliveredTask": {
+      "additionalProperties": false,
+      "description": "One task of a delivered batch.",
+      "properties": {
+        "group_size": {
+          "minimum": 1,
+          "title": "Group Size",
+          "type": "integer"
+        },
+        "substituted_for": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Substituted For"
+        },
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "variant_id": {
+          "title": "Variant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "variant_id",
+        "group_size"
+      ],
+      "title": "DeliveredTask",
+      "type": "object"
+    },
     "ExplorationAdjustedEvent": {
       "additionalProperties": false,
       "description": "The overfitting detector changed novelty weights.",
@@ -89,6 +321,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -209,6 +453,18 @@
           "title": "Seq",
           "type": "integer"
         },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
         "ts": {
           "format": "date-time",
           "title": "Ts",
@@ -309,6 +565,18 @@
           "title": "Seq",
           "type": "integer"
         },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
         "ts": {
           "format": "date-time",
           "title": "Ts",
@@ -376,6 +644,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -483,6 +763,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -638,6 +930,18 @@
           "title": "Seq",
           "type": "integer"
         },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
         "ts": {
           "format": "date-time",
           "title": "Ts",
@@ -716,6 +1020,18 @@
           "title": "Seq",
           "type": "integer"
         },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
         "ts": {
           "format": "date-time",
           "title": "Ts",
@@ -764,6 +1080,17 @@
           "title": "Gates Summary",
           "type": "object"
         },
+        "spec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VariantSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "task_id": {
           "title": "Task Id",
           "type": "string"
@@ -799,6 +1126,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -876,6 +1215,18 @@
           "title": "Seq",
           "type": "integer"
         },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
         "ts": {
           "format": "date-time",
           "title": "Ts",
@@ -940,6 +1291,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -1031,6 +1394,18 @@
           "title": "Seq",
           "type": "integer"
         },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
         "ts": {
           "format": "date-time",
           "title": "Ts",
@@ -1072,6 +1447,13 @@
             "$ref": "#/$defs/CandidateRecord"
           },
           "title": "Candidates",
+          "type": "array"
+        },
+        "eval_probes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Eval Probes",
           "type": "array"
         },
         "n": {
@@ -1127,6 +1509,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -1246,6 +1640,13 @@
           "title": "Schema Version",
           "type": "integer"
         },
+        "signals": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Signals",
+          "type": "object"
+        },
         "task_id": {
           "pattern": "^t-[0-9a-f]{16}$",
           "title": "Task Id",
@@ -1332,6 +1733,93 @@
       "title": "RolloutUnit",
       "type": "object"
     },
+    "RolloutsReportedEvent": {
+      "additionalProperties": false,
+      "description": "Rollout results were reported to a session (one event per ``report`` call).",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/RolloutsReportedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "rollouts_reported",
+          "default": "rollouts_reported",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "RolloutsReportedEvent",
+      "type": "object"
+    },
+    "RolloutsReportedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``rollouts_reported``: one ``Session.report`` call.",
+      "properties": {
+        "duplicates": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Duplicates",
+          "type": "array"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/RolloutResult"
+          },
+          "title": "Results",
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "title": "RolloutsReportedPayload",
+      "type": "object"
+    },
     "SessionStartedEvent": {
       "additionalProperties": false,
       "description": "A session was created or resumed.",
@@ -1349,6 +1837,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -1390,6 +1890,23 @@
           "title": "Config Hash",
           "type": "string"
         },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "resumed": {
+          "default": false,
+          "title": "Resumed",
+          "type": "boolean"
+        },
         "seed": {
           "minimum": 0,
           "title": "Seed",
@@ -1406,6 +1923,93 @@
         "tool_version"
       ],
       "title": "SessionStartedPayload",
+      "type": "object"
+    },
+    "SessionStateChangedEvent": {
+      "additionalProperties": false,
+      "description": "A session was paused, resumed or stopped (``docs/17`` \u00a76 E-08).",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/SessionStateChangedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "session_state_changed",
+          "default": "session_state_changed",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "SessionStateChangedEvent",
+      "type": "object"
+    },
+    "SessionStateChangedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``session_state_changed``.",
+      "properties": {
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "paused",
+            "stopped"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "SessionStateChangedPayload",
       "type": "object"
     },
     "SnapshotEvent": {
@@ -1425,6 +2029,18 @@
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
         },
         "ts": {
           "format": "date-time",
@@ -1477,6 +2093,94 @@
         "path"
       ],
       "title": "SnapshotPayload",
+      "type": "object"
+    },
+    "TeacherSettingsChangedEvent": {
+      "additionalProperties": false,
+      "description": "Teacher settings changed mid-session (``docs/17`` \u00a76 E-10); replay applies it in order.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/TeacherSettingsChangedPayload"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "teacher_settings_changed",
+          "default": "teacher_settings_changed",
+          "title": "Type",
+          "type": "string"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "payload"
+      ],
+      "title": "TeacherSettingsChangedEvent",
+      "type": "object"
+    },
+    "TeacherSettingsChangedPayload": {
+      "additionalProperties": false,
+      "description": "Payload of ``teacher_settings_changed``.",
+      "properties": {
+        "changed": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed",
+          "type": "array"
+        },
+        "teacher": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Teacher",
+          "type": "object"
+        }
+      },
+      "required": [
+        "teacher",
+        "changed"
+      ],
+      "title": "TeacherSettingsChangedPayload",
       "type": "object"
     },
     "Usage": {
@@ -1551,10 +2255,144 @@
       },
       "title": "Usage",
       "type": "object"
+    },
+    "VariantOrigin": {
+      "additionalProperties": false,
+      "description": "Why a variant spec was created. Not part of the variant's identity.",
+      "properties": {
+        "export": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Export"
+        },
+        "proposal_seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proposal Seq"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "title": "VariantOrigin",
+      "type": "object"
+    },
+    "VariantSpec": {
+      "additionalProperties": false,
+      "description": "``(repo, family, unit set, knob values)``: cheap to create; materialized lazily into a task.\n\nThe ``variant_id`` is a content hash of everything except ``origin`` and is verified on\nvalidation. Create specs with :meth:`create` rather than computing the ID by hand.",
+      "properties": {
+        "family": {
+          "title": "Family",
+          "type": "string"
+        },
+        "family_version": {
+          "title": "Family Version",
+          "type": "string"
+        },
+        "knobs": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Knobs",
+          "type": "object"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VariantOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "repo_asset_version": {
+          "title": "Repo Asset Version",
+          "type": "string"
+        },
+        "repo_id": {
+          "title": "Repo Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "unit_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unit Ids",
+          "type": "array"
+        },
+        "variant_id": {
+          "pattern": "^vs-[0-9a-f]{16}$",
+          "title": "Variant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant_id",
+        "repo_id",
+        "repo_asset_version",
+        "family",
+        "family_version",
+        "unit_ids"
+      ],
+      "title": "VariantSpec",
+      "type": "object"
     }
   },
   "discriminator": {
     "mapping": {
+      "batch_delivered": "#/$defs/BatchDeliveredEvent",
+      "budget_exhausted": "#/$defs/BudgetExhaustedEvent",
       "exploration_adjusted": "#/$defs/ExplorationAdjustedEvent",
       "gate_result": "#/$defs/GateResultEvent",
       "holdout_probe_requested": "#/$defs/HoldoutProbeRequestedEvent",
@@ -1567,8 +2405,11 @@
       "policy_advanced": "#/$defs/PolicyAdvancedEvent",
       "proposal": "#/$defs/ProposalEvent",
       "rollout": "#/$defs/RolloutEvent",
+      "rollouts_reported": "#/$defs/RolloutsReportedEvent",
       "session_started": "#/$defs/SessionStartedEvent",
-      "snapshot": "#/$defs/SnapshotEvent"
+      "session_state_changed": "#/$defs/SessionStateChangedEvent",
+      "snapshot": "#/$defs/SnapshotEvent",
+      "teacher_settings_changed": "#/$defs/TeacherSettingsChangedEvent"
     },
     "propertyName": "type"
   },
@@ -1614,6 +2455,21 @@
     },
     {
       "$ref": "#/$defs/LLMCostEvent"
+    },
+    {
+      "$ref": "#/$defs/BatchDeliveredEvent"
+    },
+    {
+      "$ref": "#/$defs/RolloutsReportedEvent"
+    },
+    {
+      "$ref": "#/$defs/SessionStateChangedEvent"
+    },
+    {
+      "$ref": "#/$defs/BudgetExhaustedEvent"
+    },
+    {
+      "$ref": "#/$defs/TeacherSettingsChangedEvent"
     }
   ]
 }

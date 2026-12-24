@@ -11,8 +11,9 @@ Stub tasks [DEFAULT]: ``materialize`` writes a tiny, deterministic task director
 real, content-addressed ``t-…`` IDs and catalog records, but there is nothing for an agent to solve
 and the verifier only reports that the task is simulated. Outcomes come from
 :class:`~envloom.sim.student.SimulatedStudent`. The family has no gates, and the common gates need
-a repository image, so synthetic tasks are materialized with ``run_gates=False``
-(:func:`envloom.sim.materialize_synthetic`).
+a repository image, so it opts out of them (``common_gates = False``): ``Workspace.materialize``
+with the default ``run_gates=True`` runs only a verifier-free determinism check, which lets online
+sessions and prefetch workers materialize synthetic tasks like any other.
 """
 
 import hashlib
@@ -158,6 +159,8 @@ class SyntheticFamily:
 
     name = SYNTHETIC_FAMILY
     version = SYNTHETIC_FAMILY_VERSION
+    common_gates = False
+    """Stub tasks have no repository image or verifier (``uses_common_gates``)."""
 
     # --- configuration ---
     def config_model(self) -> type[BaseModel]:

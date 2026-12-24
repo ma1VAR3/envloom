@@ -1,0 +1,16 @@
+[
+  {
+    "profile_id": "qwen3-14b@envloom-bash",
+    "agent": "envloom-bash",
+    "model": "qwen/qwen3-14b",
+    "provider": "openrouter",
+    "limits": {"max_steps": 50, "timeout_s": 1800}
+  },
+  {
+    "profile_id": "claude-haiku-5.5@envloom-bash",
+    "agent": "envloom-bash",
+    "model": "anthropic/claude-haiku-5.5",
+    "provider": "openrouter",
+    "limits": {"max_steps": 50, "timeout_s": 1800}
+  }
+]

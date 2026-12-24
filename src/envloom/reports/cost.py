@@ -1,11 +1,16 @@
-"""Cost dry-run v0 (``docs/11`` §4, ``docs/13`` §2, D-15).
+"""Cost and time dry-run (``docs/11`` §4, ``docs/13`` §2, D-15, ``docs/17`` §6 E-14).
 
 Estimates are ranges. Rollout cost = rollouts x tokens per rollout (low/high from
-``cost_defaults.yaml``) x profile prices; build-time LLM cost = candidate units x calls per unit x
-tokens per call x prices, per family and role (``docs/10``). Budgets are checked against the
-**upper** estimate, so commands that enforce a budget refuse to start when the high end exceeds it.
+``cost_defaults.yaml``) x profile prices, or measured per-rollout costs of the profile when enough
+exist (:class:`CostHistory`); build-time LLM cost = candidate units x calls per unit x tokens per
+call x prices, per family and role (``docs/10``). Time is estimated as sandbox (container) seconds
+per line, and as wall-clock time given each line's parallelism: rollouts from measured wall times
+or steps x seconds per step, materialization from measured build times or per-task defaults.
+Budgets are checked against the **upper** estimate, so commands that enforce a budget refuse to
+start when the high end exceeds it.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path
@@ -29,7 +34,9 @@ __all__ = [
     "BuildLLMRole",
     "CostAssumptions",
     "CostEstimate",
+    "CostHistory",
     "CostLine",
+    "PlanKind",
     "PricingRunnerCostEstimator",
     "RolloutTokenModel",
     "RolloutTokenRange",
@@ -39,6 +46,8 @@ __all__ = [
     "enforce_budget",
     "estimate_build_llm",
     "estimate_cost",
+    "estimate_materialization",
+    "estimate_plan",
     "estimate_rollouts",
     "load_cost_assumptions",
     "load_target_profile",
@@ -47,7 +56,10 @@ __all__ = [
 
 DEFAULT_ASSUMPTIONS_RESOURCE = "cost_defaults.yaml"
 
-CostCategory = Literal["rollouts", "build_llm"]
+CostCategory = Literal["rollouts", "build_llm", "materialize"]
+
+PlanKind = Literal["calibrate", "generate", "session", "assets"]
+"""What an estimate is for (``ws.estimate_cost(plan=...)``)."""
 
 
 class TokenEstimate(Record):
@@ -109,13 +121,71 @@ class BuildLLMRole(Record):
     output_tokens: float = Field(ge=0)
 
 
+class RolloutTimeModel(Record):
+    """Wall time of a rollout when no measurements exist: steps (from the token range) x seconds."""
+
+    seconds_per_step_low: float = Field(default=5.0, gt=0)
+    seconds_per_step_high: float = Field(default=20.0, gt=0)
+    verifier_s: float = Field(default=60.0, ge=0)
+    """Added per rollout for the separate verifier run."""
+
+
+class TimeRange(Record):
+    """A low/high duration in seconds."""
+
+    low_s: float = Field(ge=0)
+    high_s: float = Field(ge=0)
+
+
+class MaterializeTimeModel(Record):
+    """Sandbox time to materialize and gate one task, per family (``default`` otherwise)."""
+
+    default: TimeRange = Field(default_factory=lambda: TimeRange(low_s=30.0, high_s=600.0))
+    per_family: dict[str, TimeRange] = Field(default_factory=dict)
+
+    def for_family(self, family: str | None) -> TimeRange:
+        """The range of ``family`` (or the default)."""
+        return self.per_family.get(family or "", self.default)
+
+
 class CostAssumptions(VersionedRecord):
-    """Token assumptions of the cost dry-run (``cost_defaults.yaml``)."""
+    """Token and time assumptions of the dry-run (``cost_defaults.yaml``)."""
 
     as_of: str | None = None
     source: str | None = None
     rollout_tokens: RolloutTokenModel
+    rollout_time: RolloutTimeModel = Field(default_factory=RolloutTimeModel)
+    materialize_time: MaterializeTimeModel = Field(default_factory=MaterializeTimeModel)
     build_llm: dict[str, list[BuildLLMRole]] = Field(default_factory=dict)
+
+
+class CostHistory(Record):
+    """Measurements that replace the assumptions when there are enough of them.
+
+    Collected from the workspace by ``ws.estimate_cost``: per-rollout cost and wall time of the
+    profile's earlier rollouts (catalog, calibration version), and per-family materialization
+    times of earlier calibration runs.
+    """
+
+    rollout_cost_usd: list[float] = Field(default_factory=list)
+    rollout_wall_s: list[float] = Field(default_factory=list)
+    materialize_s: dict[str, list[float]] = Field(default_factory=dict)
+    min_samples: int = Field(default=5, ge=1)
+    """Fewer measurements than this are ignored (the defaults are used)."""
+
+
+def _quantile(values: Sequence[float], q: float) -> float:
+    ordered = sorted(values)
+    pos = (len(ordered) - 1) * q
+    lo, hi = math.floor(pos), math.ceil(pos)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
+
+
+def _measured(values: Sequence[float], min_samples: int) -> tuple[float, float] | None:
+    """(25th, 90th) percentile of ``values`` [DEFAULT], or ``None`` with too few samples."""
+    if len(values) < min_samples:
+        return None
+    return _quantile(values, 0.25), _quantile(values, 0.9)
 
 
 def _read_yaml(path_or_text: Path | str, origin: str) -> dict[str, Any]:
@@ -188,6 +258,18 @@ class CostLine(Record):
     low_usd: float | None
     high_usd: float | None
     note: str = ""
+    container_s_low: float | None = Field(default=None, ge=0)
+    """Sandbox time of the whole line (sum over its rollouts or tasks), low end."""
+    container_s_high: float | None = Field(default=None, ge=0)
+    parallelism: int | None = Field(default=None, ge=1)
+    """Sandboxes run at once for this line; wall time = container time / parallelism."""
+
+    def wall_s(self) -> tuple[float, float] | None:
+        """(low, high) wall-clock seconds of this line, if its time is estimated."""
+        if self.container_s_low is None or self.container_s_high is None:
+            return None
+        par = self.parallelism or 1
+        return self.container_s_low / par, self.container_s_high / par
 
 
 class BudgetCheck(Record):
@@ -221,6 +303,12 @@ class CostEstimate(Report):
     pricing_as_of: str | None
     pricing_source: str | None
     assumptions_as_of: str | None
+    plan: PlanKind | None = None
+    container_hours_low: float = Field(default=0.0, ge=0)
+    container_hours_high: float = Field(default=0.0, ge=0)
+    wall_hours_low: float = Field(default=0.0, ge=0)
+    """Wall-clock time if the lines run one after another, each at its parallelism."""
+    wall_hours_high: float = Field(default=0.0, ge=0)
 
     @property
     def over_budget(self) -> bool:
@@ -254,6 +342,12 @@ class CostEstimate(Report):
             ]
         )
         out.append(table(["Category", "Item", "Model", "Quantity", "Low", "High", "Note"], rows))
+        if self.container_hours_high > 0:
+            out.append(
+                f"\n**Time:** {self.container_hours_low:.2f}-{self.container_hours_high:.2f} "
+                f"sandbox-hours; {self.wall_hours_low:.2f}-{self.wall_hours_high:.2f} hours "
+                "wall-clock at the configured parallelism.\n"
+            )
         if self.budgets:
             out.append("\n## Budgets\n\n")
             for b in self.budgets:
@@ -300,6 +394,27 @@ def per_rollout_cost_usd(pricing: Pricing, tokens: RolloutTokenRange) -> tuple[f
     return ends[0], ends[1]
 
 
+def rollout_wall_range(
+    profile: TargetProfile, assumptions: CostAssumptions, history: CostHistory | None = None
+) -> tuple[float, float]:
+    """(low, high) seconds per rollout: measured, else steps x seconds per step + verifier.
+
+    The high end never exceeds the profile's timeout plus the verifier time.
+    """
+    timing = assumptions.rollout_time
+    cap = profile.limits.timeout_s + timing.verifier_s
+    measured = _measured(history.rollout_wall_s, history.min_samples) if history else None
+    if measured is not None:
+        return min(measured[0], cap), min(measured[1], cap)
+    tokens = assumptions.rollout_tokens.for_model(profile.model)
+    high_steps = tokens.high.steps
+    if profile.limits.max_steps is not None:
+        high_steps = min(high_steps, profile.limits.max_steps)
+    low = tokens.low.steps * timing.seconds_per_step_low + timing.verifier_s
+    high = high_steps * timing.seconds_per_step_high + timing.verifier_s
+    return min(low, cap), min(high, cap)
+
+
 def estimate_rollouts(
     profile: TargetProfile,
     n_tasks: int,
@@ -308,20 +423,34 @@ def estimate_rollouts(
     prices: PriceTable,
     assumptions: CostAssumptions,
     label: str = "agent rollouts",
+    history: CostHistory | None = None,
+    parallelism: int | None = None,
 ) -> CostLine:
-    """Cost of ``n_tasks x rollouts_per_task`` rollouts of ``profile`` (calibration or batch)."""
+    """Cost and time of ``n_tasks x rollouts_per_task`` rollouts of ``profile``.
+
+    With at least ``history.min_samples`` measured costs of the profile, the per-rollout range is
+    their 25th-90th percentile [DEFAULT]; otherwise the token assumptions x prices.
+    """
     if n_tasks < 0 or rollouts_per_task < 0:
         raise ValueError("n_tasks and rollouts_per_task must be non-negative")
     n = n_tasks * rollouts_per_task
-    pricing = resolve_pricing(profile, prices)
-    per = (
-        per_rollout_cost_usd(pricing, assumptions.rollout_tokens.for_model(profile.model))
-        if pricing
-        else None
-    )
+    measured = _measured(history.rollout_cost_usd, history.min_samples) if history else None
+    per: tuple[float, float] | None
+    if measured is not None:
+        per = measured
+    else:
+        pricing = resolve_pricing(profile, prices)
+        per = (
+            per_rollout_cost_usd(pricing, assumptions.rollout_tokens.for_model(profile.model))
+            if pricing
+            else None
+        )
     note = f"{n_tasks} tasks x {rollouts_per_task} rollouts"
     if per is not None:
         note += f"; {fmt_usd(per[0])}-{fmt_usd(per[1])} per rollout"
+    if measured is not None and history is not None:
+        note += f" (measured, n={len(history.rollout_cost_usd)})"
+    wall = rollout_wall_range(profile, assumptions, history)
     return CostLine(
         category="rollouts",
         label=f"{label} ({profile.profile_id})",
@@ -331,6 +460,58 @@ def estimate_rollouts(
         low_usd=per[0] * n if per else None,
         high_usd=per[1] * n if per else None,
         note=note,
+        container_s_low=wall[0] * n,
+        container_s_high=wall[1] * n,
+        parallelism=parallelism,
+    )
+
+
+def estimate_materialization(
+    n_tasks: int,
+    families: Sequence[str],
+    *,
+    assumptions: CostAssumptions,
+    history: CostHistory | None = None,
+    parallelism: int | None = None,
+) -> CostLine:
+    """Sandbox time to materialize and gate ``n_tasks`` tasks spread evenly over ``families``.
+
+    Per family, measured times (25th-90th percentile, at least ``history.min_samples``) replace
+    the per-task defaults. Materialization costs no money in envloom (local or embedder compute),
+    so the dollar columns are 0.
+    """
+    if n_tasks < 0:
+        raise ValueError("n_tasks must be non-negative")
+    fams = sorted(set(families)) or [""]
+    low = high = 0.0
+    sources = []
+    for family in fams:
+        share = n_tasks / len(fams)
+        samples = (history.materialize_s.get(family, []) if history else []) or []
+        measured = _measured(samples, history.min_samples) if history else None
+        if measured is not None:
+            per = measured
+            sources.append(f"{family or 'all'}: measured n={len(samples)}")
+        else:
+            rng = assumptions.materialize_time.for_family(family or None)
+            per = (rng.low_s, rng.high_s)
+        low += per[0] * share
+        high += per[1] * share
+    note = "sandbox time only (not priced)"
+    if sources:
+        note += "; " + ", ".join(sources)
+    return CostLine(
+        category="materialize",
+        label="materialize + gates",
+        model="-",
+        quantity=n_tasks,
+        unit="tasks",
+        low_usd=0.0,
+        high_usd=0.0,
+        note=note,
+        container_s_low=low,
+        container_s_high=high,
+        parallelism=parallelism,
     )
 
 
@@ -423,8 +604,9 @@ def build_cost_estimate(
     llm_budget_usd: float | None = None,
     budget_usd: float | None = None,
     generated_at: AwareDatetime | None = None,
+    plan: PlanKind | None = None,
 ) -> CostEstimate:
-    """Combine lines into an estimate with totals and budget checks.
+    """Combine lines into an estimate with cost and time totals and budget checks.
 
     ``llm_budget_usd`` (``llm.budget_usd``) caps build-time LLM lines only (``docs/10`` §2);
     ``budget_usd`` (the user's budget) caps the total.
@@ -440,8 +622,14 @@ def build_cost_estimate(
         budgets.append(_check("llm.budget_usd", llm_budget_usd, ["build_llm"], lines))
     if budget_usd is not None:
         budgets.append(_check("budget", budget_usd, ["rollouts", "build_llm"], lines))
+    walls = [w for ln in lines if (w := ln.wall_s()) is not None]
     return CostEstimate(
         generated_at=generated_at,
+        plan=plan,
+        container_hours_low=sum(ln.container_s_low or 0.0 for ln in lines) / 3600,
+        container_hours_high=sum(ln.container_s_high or 0.0 for ln in lines) / 3600,
+        wall_hours_low=sum(w[0] for w in walls) / 3600,
+        wall_hours_high=sum(w[1] for w in walls) / 3600,
         lines=list(lines),
         total_low_usd=sum(ln.low_usd or 0.0 for ln in lines),
         total_high_usd=sum(ln.high_usd or 0.0 for ln in lines),
@@ -506,6 +694,96 @@ def estimate_cost(
         llm_budget_usd=cfg.llm.budget_usd,
         budget_usd=budget_usd,
         generated_at=generated_at,
+    )
+
+
+def estimate_plan(
+    plan: PlanKind,
+    *,
+    profile: TargetProfile | None = None,
+    n_tasks: int = 0,
+    rollouts_per_task: int = 0,
+    n_units: int = 0,
+    families: Sequence[str] = (),
+    config: EnvloomConfig | None = None,
+    budget_usd: float | None = None,
+    history: CostHistory | None = None,
+    rollout_parallelism: int | None = None,
+    materialize_parallelism: int | None = None,
+    prices: PriceTable | None = None,
+    assumptions: CostAssumptions | None = None,
+    generated_at: AwareDatetime | None = None,
+) -> CostEstimate:
+    """Cost and time of a planned operation (E-14).
+
+    Args:
+        plan: ``calibrate`` / ``generate``: materialize ``n_tasks`` tasks and run
+            ``rollouts_per_task`` rollouts of ``profile`` on each. ``session``: materialize
+            ``n_tasks`` proposed tasks; with a ``profile``, also the trainer's rollouts
+            (``rollouts_per_task`` = group size), for information. ``assets``: build-time LLM use
+            for ``n_units`` candidate units per family.
+        profile: Target profile (required for ``calibrate`` and ``generate``).
+        n_tasks: Tasks to materialize (and run).
+        rollouts_per_task: Rollouts per task.
+        n_units: Candidate units per family (``assets``).
+        families: Families of the tasks or units.
+        config: Effective config (``llm.budget_usd``, role toggles).
+        budget_usd: The user's budget for the total.
+        history: Measurements replacing assumptions (see :class:`CostHistory`).
+        rollout_parallelism: Rollouts at once (wall-clock time).
+        materialize_parallelism: Materializations at once (wall-clock time).
+        prices: Price table; defaults to the packaged one.
+        assumptions: Token and time assumptions; default to the packaged ones.
+        generated_at: Timestamp to embed (omitted by default).
+
+    Raises:
+        ValueError: If ``calibrate``/``generate`` has no profile.
+    """
+    cfg = config or EnvloomConfig()
+    prices = prices or default_price_table()
+    assumptions = assumptions or default_cost_assumptions()
+    lines: list[CostLine] = []
+    if plan in ("calibrate", "generate") and profile is None:
+        raise ValueError(f"a {plan} estimate needs a target profile")
+    if plan != "assets" and n_tasks > 0:
+        lines.append(
+            estimate_materialization(
+                n_tasks,
+                families,
+                assumptions=assumptions,
+                history=history,
+                parallelism=materialize_parallelism,
+            )
+        )
+    if plan != "assets" and profile is not None and n_tasks * rollouts_per_task > 0:
+        label = "trainer rollouts (information)" if plan == "session" else f"{plan} rollouts"
+        lines.append(
+            estimate_rollouts(
+                profile,
+                n_tasks,
+                rollouts_per_task,
+                prices=prices,
+                assumptions=assumptions,
+                label=label,
+                history=history,
+                parallelism=rollout_parallelism,
+            )
+        )
+    if plan == "assets" and n_units > 0:
+        for family in sorted(set(families)):
+            lines.extend(
+                estimate_build_llm(
+                    n_units, family, prices=prices, assumptions=assumptions, config=cfg
+                )
+            )
+    return build_cost_estimate(
+        lines,
+        prices=prices,
+        assumptions=assumptions,
+        llm_budget_usd=cfg.llm.budget_usd,
+        budget_usd=budget_usd,
+        generated_at=generated_at,
+        plan=plan,
     )
 
 

@@ -107,5 +107,9 @@ def load_world(ws: Workspace) -> SimWorld:
 
 
 def materialize_synthetic(ws: Workspace, spec: VariantSpec) -> Task:
-    """Materialize a synthetic spec into a stub task without gates (they need a repo image)."""
+    """Materialize a synthetic spec into a stub task, skipping gates for speed.
+
+    ``ws.materialize(spec)`` works too: the family opts out of the common gates, so only a
+    determinism check (a second materialization) runs.
+    """
     return ws.materialize(spec, run_gates=False, check_determinism=False)

@@ -66,6 +66,10 @@ s3 = [
 postgres = [
     "psycopg[binary]>=3.2",
 ]
+http = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
 
 [project.entry-points."envloom.families"]
 bugfix = "envloom.families.bugfix:Bugfix"
@@ -75,6 +79,8 @@ testwrite = "envloom.families.testwrite:TestwriteFamily"
 
 [dependency-groups]
 dev = [
+    "fastapi>=0.115",
+    "httpx2>=2.18.2",
     "mypy>=1.11",
     "pre-commit>=3.8",
     "pytest>=8.3",
@@ -82,6 +88,7 @@ dev = [
     "ruff>=0.6",
     "scipy-stubs>=1.17.1.5",
     "types-PyYAML>=6.0",
+    "uvicorn>=0.30",
 ]
 
 # ---------------------------------------------------------------------------

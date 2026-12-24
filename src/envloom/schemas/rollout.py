@@ -2,7 +2,7 @@
 
 from typing import Self
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
 from envloom.schemas._base import InfraErrorKind, Record, VersionedRecord
 from envloom.schemas.verifier import UnitOutcome
@@ -46,6 +46,12 @@ class RolloutResult(VersionedRecord):
     usage: Usage = Field(default_factory=Usage)
     is_eval_only: bool = False
     trajectory_ref: str | None = None
+    """Where the trajectory is stored: a workspace storage key
+    ``trajectories/<owner_id>/<rollout_id>.json`` (``owner_id`` is the session ID for sessions) or
+    an external URI (``scheme://…``), passed through untouched (``docs/17`` §6 E-11)."""
+    signals: dict[str, JsonValue] = Field(default_factory=dict)
+    """Non-scoring verifier observations copied from ``units.json`` (tamper indicators etc.,
+    ``docs/11`` §2); carried into the session's ``rollouts_reported`` events (E-12)."""
     timestamp: AwareDatetime | None = None
     worker_id: str | None = None
 

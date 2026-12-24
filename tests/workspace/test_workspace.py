@@ -214,8 +214,6 @@ def test_remote_workspace_needs_explicit_catalog(tmp_path: Path) -> None:
 
 
 def test_stubs_name_their_phase(ws: Workspace) -> None:
-    with pytest.raises(NotImplementedError, match="Phase 3"):
-        ws.calibrate(None, budget_usd=1)  # type: ignore[arg-type]
     with pytest.raises(NotImplementedError, match="Phase 4"):
         ws.export(None)  # type: ignore[arg-type]
     with pytest.raises(NotImplementedError, match="Phase 4"):

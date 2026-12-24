@@ -1,5 +1,6 @@
 {
   "$defs": {
+    "JsonValue": {},
     "RolloutUnit": {
       "additionalProperties": false,
       "description": "Outcome of one unit in one rollout (copied from ``units.json``).",
@@ -183,6 +184,13 @@
       "minimum": 1,
       "title": "Schema Version",
       "type": "integer"
+    },
+    "signals": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Signals",
+      "type": "object"
     },
     "task_id": {
       "pattern": "^t-[0-9a-f]{16}$",

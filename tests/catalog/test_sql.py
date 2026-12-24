@@ -31,7 +31,7 @@ def test_sqlite_file_uses_wal_and_versioned_migrations(tmp_path: Path) -> None:
     con = sqlite3.connect(tmp_path / "deep" / "dir" / "catalog.sqlite")
     try:
         assert con.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-        assert con.execute(f"SELECT version_num FROM {VERSION_TABLE}").fetchall() == [("0001",)]
+        assert con.execute(f"SELECT version_num FROM {VERSION_TABLE}").fetchall() == [("0002",)]
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"repos", "units", "tasks", "rollouts", "observations"} <= tables
     finally:
@@ -183,7 +183,7 @@ def test_table_prefixes_share_one_sqlite_file(tmp_path: Path) -> None:
                 assert {f"{prefix}units", f"{prefix}{VERSION_TABLE}"} <= names
                 assert f"{prefix}ix_units_status" in names
                 version = con.execute(f"SELECT version_num FROM {prefix}{VERSION_TABLE}")
-                assert version.fetchall() == [("0001",)]
+                assert version.fetchall() == [("0002",)]
         finally:
             con.close()
     finally:

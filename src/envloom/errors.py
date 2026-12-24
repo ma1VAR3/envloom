@@ -66,3 +66,15 @@ class SandboxInfraError(SandboxError):
     def __init__(self, kind: InfraErrorKind, message: str) -> None:
         super().__init__(message)
         self.kind: InfraErrorKind = kind
+
+
+class SessionError(EnvloomError):
+    """An online session operation is not possible in the session's current state."""
+
+
+class SessionLeaseError(SessionError):
+    """Another writer holds the session's lease, or this writer lost it (``docs/17`` §6 E-06)."""
+
+
+class ReplayMismatchError(SessionError):
+    """Replaying a session's event log produced a different decision than the one recorded."""

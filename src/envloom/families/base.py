@@ -26,6 +26,7 @@ from envloom.schemas.variant import VariantSpec
 from envloom.schemas.verifier import VerifierOutput
 
 __all__ = [
+    "KNOB_DRIVEN_KINDS",
     "AssetPoolSummary",
     "BuildContext",
     "CompositionRule",
@@ -37,7 +38,12 @@ __all__ = [
     "Neighbor",
     "RewardDistribution",
     "VariantConstraints",
+    "uses_common_gates",
 ]
+
+#: Unit kinds that a knob adds to a variant (bugfix ``decoys``, ``docs/05``). They are never primary
+#: units: the teacher's search, ``Workspace.sample_specs`` and session contexts all skip them.
+KNOB_DRIVEN_KINDS = frozenset({"decoy"})
 
 #: Whether increasing a knob makes tasks harder (``docs/04`` §5).
 KnobDirection = Literal["harder_up", "harder_down", "unknown"]
@@ -239,6 +245,12 @@ class Family(Protocol):
 
     Implementations are registered with :func:`envloom.families.registry.register_family` or exposed
     through the ``envloom.families`` entry-point group.
+
+    Optional attribute ``common_gates: bool`` (default ``True``, not part of the structural
+    protocol): a family whose tasks have no repository image or verifier to run (e.g. the
+    simulation-only ``synthetic`` family) sets it to ``False``. Materialization then runs only the
+    family's own gates and a determinism check that rematerializes without running a verifier
+    (see :func:`uses_common_gates`).
     """
 
     name: str
@@ -309,3 +321,12 @@ class Family(Protocol):
     def describe(self, spec: VariantSpec, knobs: Knobs | None = None) -> str:
         """Human-readable description of a variant for reports."""
         ...
+
+
+def uses_common_gates(family: object) -> bool:
+    """Whether materialization runs the common gates for ``family`` (``docs/11`` §1).
+
+    Reads the optional ``common_gates`` attribute (default ``True``), so families written before
+    the attribute existed keep the full gate set.
+    """
+    return bool(getattr(family, "common_gates", True))

@@ -88,13 +88,34 @@ Implemented in `envloom.reports.cost` and `envloom.reports.pricing`; CLI `envloo
   Assumption files deep-merge over the defaults (mappings merge, lists replace).
 - **Estimators:** rollouts (calibration or batch generation: `n_tasks × rollouts_per_task × per-rollout cost`),
   build-time LLM (`n_units` candidates per family), and a total with one line per item. CPU-hours for
-  onboarding/assets and session materialization are not estimated yet.
+  onboarding/assets are not estimated yet; session materialization and rollout time are (4.2).
 - **Budget checks:** `llm.budget_usd` applies to build-time LLM lines only; the user's budget (`--budget`)
   applies to the total. Each check reports `under` (high ≤ limit), `at_risk` (low ≤ limit < high) or `over`
   (low > limit). Anything but `under` counts as exceeded: `enforce_budget()` raises `BudgetExceededError`
   unless forced, and `envloom cost estimate` exits with status 1.
 - `PricingRunnerCostEstimator` implements `Runner.estimate_cost_usd` from the same tables (built-in `oracle`/`nop`
   agents cost 0).
+
+### 4.2 Planned operations, time and measurements (Phase 3, E-14) [DEFAULT]
+
+`ws.estimate_cost(plan, ...)` / `envloom cost estimate --plan calibrate|generate|session|assets -w ws` build on
+4.1 (`envloom.reports.estimate_plan`):
+- **Plans.** `calibrate`/`generate`: materialize `n_tasks` tasks and run `rollouts_per_task` rollouts of the
+  profile on each (defaults from the `calibration` config). `session`: materialize `n_tasks` proposed tasks and,
+  with a profile, show the trainer's rollouts (`teacher.group_size` per task) for information. `assets`: the
+  build-time LLM lines of 4.1.
+- **Time.** Every line can carry sandbox time (`container_s_low/high`) and a parallelism; the estimate sums
+  sandbox-hours and wall-clock hours (lines run one after another, each at its parallelism: rollouts at
+  `runner.max_concurrency` bounded by `resources.max_parallel_containers`, materialization at
+  `resources.max_parallel_cpu_jobs`). Rollout time without measurements: steps of the token range × 5–20 s per
+  step + 60 s verifier, capped by the profile's timeout. Materialization: 30–600 s per task (oracle, nop,
+  determinism and family gates each run the task's tests). Both are planning values in `cost_defaults.yaml`
+  (`rollout_time`, `materialize_time`) until measured. Materialization costs no money in envloom (dollar
+  columns 0).
+- **Measurements.** With at least 5 measurements, the 25th–90th percentile of measured values replaces the
+  assumptions: per-rollout cost and wall time of the profile's earlier rollouts (catalog, version
+  `profile:<profile_id>`, infra errors excluded) and per-family materialization times recorded by calibration
+  runs. Notes say `measured, n=…`.
 
 ## 5. Reports
 

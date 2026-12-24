@@ -7,6 +7,60 @@ All notable user-visible changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Teacher `envloom.teacher.BanditTeacher` (docs/07): Thompson-sampling scoring (`mixed_group` / `variance`,
+  soft band, novelty tiers with count decay and unit novelty, information bonus, cost), model-guided subset
+  search with knob moves and an optional beam, greedy diverse batch selection under caps (task reuse, repo
+  share, family share, explore floor), cold-start widening, holdout repos or module/unit holdout with few
+  repos, eval-only holdout probes and a gap-driven exploration multiplier, prefetch targets with ability-drift
+  lookahead, mid-session `update_settings`, exact JSON state round trip.
+- `envloom.teacher.resolve_family_mix`: family shares from the goal, `teacher.families_mix` and repo
+  eligibility (docs/17 §4).
+- Batched difficulty queries: `IrtModel.predict_many` and `IrtPosteriorSample.pass_probabilities`, which
+  also accept unhashed spec drafts.
+- `envloom.sim.SimTeacherContext`, `run_teacher_loop` and the `UniformTeacher` / `BandStubTeacher`
+  baselines: any teacher against simulated students without a workspace.
+- Online sessions (`Workspace.session(name, policy_version=..., teacher=...)`, `envloom.session`): create or
+  resume by name; `next_batch(n, timeout)` returns a `TaskBatch` with an explicit status (`empty` when nothing
+  is ready, `paused`, `stopped`, `exhausted`); `report` (late results attributed to their policy version, infra
+  errors excluded, duplicates ignored), `advance`, `predict`, `siblings`, `holdout_tasks` (eval-only probes),
+  versioned `status()` (`schemas/session_status.schema.json`), `pause`/`resume`/`stop`, budgets
+  (`session.budgets.max_rollouts`, `max_cost_usd`), `update_settings` for teacher settings, `snapshot`, `close`.
+- Session event log as write-once segments plus write-once snapshots in workspace storage: sessions resume
+  after a crash from storage alone (also on object stores without rename), and `Workspace.replay_session`
+  recomputes every proposal and delivery from the log. New event types `batch_delivered`, `rollouts_reported`,
+  `session_state_changed`, `budget_exhausted`, `teacher_settings_changed`; every event carries `session_id`.
+- Single-writer session lease in the catalog (migration `0002`, `sessions` table; `session.lease_ttl_s`).
+- Background prefetch of variants through the job executor with substitution of selected specs that are not
+  ready yet.
+- Sessions use `BanditTeacher` by default (`envloom.teacher.make_teacher`; a `TeacherFactory` takes the
+  context, the teacher config and a derived seed). Teacher hooks are `Teacher` protocol methods with defaults
+  in the `TeacherHooks` mixin: `substituted(selected, delivered)` (prefetch substitutions, applied while the
+  logged `batch_delivered` event is replayed), `drain_adjustments()` (logged as `exploration_adjusted`) and
+  `diagnostics()` (`SessionStatus.teacher`). Materialized held-out probe tasks are listed in the teacher's
+  archive; eval-only results feed the teacher but not the difficulty model (docs/06 §2.4 [DEFAULT]).
+- `RolloutResult.signals` (verifier signals, carried into `rollouts_reported`).
+- Families can opt out of the common gates (`common_gates = False`); the `synthetic` family does, so
+  `ws.materialize` works on synthetic workspaces with gates on.
+- Built-in rollout runner `envloom.runner.agent.AgentRunner` (default `runner.harness: builtin`): a small bash
+  agent that runs a materialized task on any `SandboxBackend` against an OpenAI-compatible endpoint (or the
+  Anthropic API), with the network off in the agent sandbox, the model called from the host, step/timeout/context
+  caps, a shared run budget, infra-error classification with one retry, per-rollout `llm_cost` events and the
+  verifier in a separate sandbox. `HarborRunner` stays available as `runner.harness: harbor` (E-13).
+- Trajectory format `envloom.schemas.Trajectory` (JSON Schema `schemas/trajectory.schema.json`) stored at
+  `trajectories/<owner_id>/<rollout_id>.json` (`envloom.schemas.trajectory_key` / `is_trajectory_key`, also
+  used by sessions) and referenced by `RolloutResult.trajectory_ref` (E-11).
+- Offline calibration `ws.calibrate(profile, ...) -> JobHandle` and `envloom calibrate`: designed anchors (or a
+  pluggable `CalibrationDesign`), budget-checked waves, results and trajectories recorded, the profile's ability
+  fitted on a separate offline chain and stored under `calibrations/<run_id>/`; `ws.calibrated_ability()`,
+  `ws.calibrations()`, `envloom calibrations`. Resumable by run ID.
+- `ws.run_task(task_id, profile | "oracle" | "nop")` and `envloom tasks run` for spot-check rollouts.
+- Cost and time estimates of planned operations: `ws.estimate_cost(plan=calibrate|generate|session|assets)`
+  and `envloom cost estimate --plan ... -w ws`, with sandbox and wall-clock hours, refined by measured rollouts
+  and materialization times (E-14).
+- `envloom.introspect.describe()` and `envloom describe`: goals, families, knobs and config keys with title,
+  help, type, range, default and JSON Schema, derived from the pydantic models (E-15).
+- Config sections `runner` and `calibration`; `WorkspaceCredentials.inference_api_keys`;
+  `envloom.llm.build_policy_model` for (uncached, untiered) calls of the model under evaluation.
 - Difficulty model `irt_v1` (`envloom.difficulty.IrtModel`): unit-level IRT with one ability per policy
   version on a random-walk chain, hierarchical unit priors from features and repo offsets, sign-constrained
   knob effects, load term, task residual and rollout effect (Gauss–Hermite); composition rules `all`,
@@ -82,8 +136,6 @@ All notable user-visible changes are documented here. The format follows
   `visibility` (white/black box), `existing_tests`, `hint_level` and `pass_threshold`, a verifier
   with clean-run, brittleness (semantics-preserving rewrite) and mutant-kill stages, and family
   gates. Both families register through the `envloom.families` entry points.
-- Tasks of both families ship as a thin overlay (`environment/overlay.json` plus whole replacement
-  files) on top of the repository base image instead of a full copy of the repository.
 - Reports v0 (`envloom.reports`): JSON-first report models with deterministic Markdown rendering for
   onboarding/feasibility (per repo and multi-repo summary), asset pools per (repo, family), the
   workspace summary, and task gate pass rates; written to workspace storage or local files.
@@ -110,7 +162,6 @@ All notable user-visible changes are documented here. The format follows
 - Curated registry of 10 pinned public Python repositories (`list_curated`, `get_curated`,
   `curated:<name>` refs).
 - `RepoProfile.artifact_sha256` and image fields on `RepoProfile.env`.
-
 - Workspace operations: `Workspace.onboard` and `Workspace.build_assets` run as jobs,
   `Workspace.eligibility`, `Workspace.sample_specs` (random valid variant specs until the teacher
   lands) and `Workspace.materialize` (stores `tasks/<task_id>/`, records the task, publishes
@@ -138,8 +189,36 @@ All notable user-visible changes are documented here. The format follows
   `scripts/e1_simulated_students.py` (sweeps); results in `docs/spikes/E1-simulated-students.md`.
 - `envloom.sim.curriculum.run_curriculum`: a stub teacher loop (one Thompson draw per proposal, band
   selection with nearest-to-band fallback) and the uniform baseline, on a synthetic workspace.
+- Batch generation `ws.generate(profile, n, band=..., budget_usd=...) -> JobHandle` and `envloom generate`:
+  a teacher-driven session for the profile, run by the workspace's runner, until `n` built tasks are
+  confidently in the band (90% interval inside the band ± `margin`) or the budget, round or task limits stop
+  it; resumable by run ID, results under `generations/<run_id>/` (`GenerateResult`).
+- `TeacherDesign`: calibration anchors chosen by the teacher at the profile's frontier for the
+  `frontier_eval` and `sft_harvest` presets (`envloom.calibration.default_design`).
+- Runner-driven sessions (`envloom.session.driver`: `run_batch`, `run_probes`, `estimate_batch_cost`):
+  envloom's runner acts as the trainer; rollout costs reach the session budget through `usage.cost_usd`.
+- `ws.session(..., ability_prior=(mean, sd), background=...)` (start a chain from a calibration; run
+  prefetch inline), read-only `ws.session_status(name)` / `envloom.session.peek_session_status`.
+- `envloom.sim.SimulatedRunner`: a `Runner` that answers rollouts of synthetic stub tasks with a
+  simulated student (sessions, calibration and generation on synthetic workspaces without a model).
+- HTTP service `envloom serve --session NAME ...` (extra `envloom[http]`, FastAPI/uvicorn;
+  `envloom.service.create_app`): propose, report, advance, holdout, control, status, task tarballs and
+  predictions under `/v1`, bearer token from the env var named by `session.http.token_env`, loopback by
+  default, OpenAPI at `/openapi.json`.
+- CLI: `envloom session start|status|list|pause|resume|stop|replay` and `envloom replay --session`.
+- `envloom.families.base.KNOB_DRIVEN_KINDS` (unit kinds that knobs add, e.g. decoys), shared by
+  `sample_specs`, the teacher and session manifests.
+- `scripts/e2_unbuilt_variants.py`: E2 design, budgeted runs, evaluation vs baselines and a free fake mode.
 
 ### Changed
+- `Workspace.sample_specs` fills in every knob default (like the teacher), so a variant has one ID
+  wherever it comes from; IDs of variants sampled before differ.
+- Calibration skips variants that build the same task as an earlier one (a family can drop masked units)
+  and records the built spec; sessions log the built spec in `materialized` events.
+- `Session` protocol: `snapshot()` returns a storage key; new `holdout_tasks`, `status`, `pause`, `resume`,
+  `stop`, `update_settings`. `TaskHandle` gains `ref` (storage key of the task directory).
+  `Workspace.session` takes `teacher=` and `holder=`, and `policy_version` only when creating.
+- Teacher RNG scopes no longer include the session ID: `("teacher", "proposal", k)` with the session seed.
 - Catalog URLs with a password are refused in configuration (it is stored in `envloom.yaml`); pass
   the password through `WorkspaceCredentials(catalog_options={"password": ...})` or `PGPASSWORD`.
 - Credential-like storage options are refused by `envloom.plugins.build_storage` (configuration)
@@ -157,7 +236,6 @@ All notable user-visible changes are documented here. The format follows
 - `WorkspaceContext.repo_image` returns the repo base image built by onboarding.
 - Default LLM provider is OpenRouter (`OPENROUTER_API_KEY`), so one key covers Claude and open models;
   the direct Anthropic provider remains available.
-
 - Default `difficulty.priors.tau_per_1k_steps` is 1.0 (was 0.05, which pinned every policy version's
   ability to its first version's); chosen with E1 (docs/spikes/E1-simulated-students.md).
 - Default `difficulty.quadrature_nodes` is 8 (was 16): E1 found no difference between 4 and 32 nodes, and

@@ -1,0 +1,56 @@
+{
+  "additionalProperties": false,
+  "description": "Identity of a session: written once at creation (``sessions/<id>/session.json``).",
+  "properties": {
+    "config_hash": {
+      "title": "Config Hash",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "initial_policy_version": {
+      "title": "Initial Policy Version",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "seed": {
+      "minimum": 0,
+      "title": "Seed",
+      "type": "integer"
+    },
+    "session_id": {
+      "pattern": "^s-[0-9A-Z]{26}$",
+      "title": "Session Id",
+      "type": "string"
+    },
+    "tool_version": {
+      "title": "Tool Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "name",
+    "seed",
+    "initial_policy_version",
+    "config_hash",
+    "tool_version",
+    "created_at"
+  ],
+  "title": "SessionRecord",
+  "type": "object"
+}

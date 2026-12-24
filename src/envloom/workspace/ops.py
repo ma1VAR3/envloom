@@ -23,7 +23,7 @@ from pydantic import JsonValue
 
 from envloom.errors import EnvloomError
 from envloom.events.bus import new_event
-from envloom.families.base import AssetPoolSummary
+from envloom.families.base import KNOB_DRIVEN_KINDS, AssetPoolSummary
 from envloom.families.registry import get_family, list_families
 from envloom.ids import canonical_json
 from envloom.jobs.base import JobReporter
@@ -42,12 +42,12 @@ from envloom.schemas.task import Task
 from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantSpec
 from envloom.seeding import make_rng
+from envloom.teacher.knobs import KnobSpace
 
 if TYPE_CHECKING:
     from envloom.workspace.core import Workspace
 
 __all__ = [
-    "KNOB_DRIVEN_KINDS",
     "build_family_assets",
     "eligibility",
     "materialize_spec",
@@ -57,9 +57,6 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
-
-#: Unit kinds that a knob adds to a variant (bugfix ``decoys``); never sampled as primary units.
-KNOB_DRIVEN_KINDS = frozenset({"decoy"})
 
 
 def pool_key(repo_id: str, family: str) -> str:
@@ -203,7 +200,10 @@ def sample_specs(
     """Up to ``n`` distinct random variant specs with default knobs (a stand-in for the teacher).
 
     Units are drawn without shared exclusivity keys from the validated pool, excluding
-    knob-driven kinds (:data:`KNOB_DRIVEN_KINDS`). Deterministic for a given seed (``docs/09``).
+    knob-driven kinds (:data:`KNOB_DRIVEN_KINDS`). Knobs are normalized like the teacher's
+    (:meth:`envloom.teacher.KnobSpace.normalize`: every default spelled out), so the difficulty
+    model sees each knob's actual value and the same variant has one ID wherever it comes from.
+    Deterministic for a given seed (``docs/09``).
 
     Raises:
         EnvloomError: If the pool has fewer usable units than ``units_per_task``.
@@ -225,6 +225,7 @@ def sample_specs(
             f"{repo_id} has {len(pool)} usable {family} units; need {k} "
             "(run `envloom assets build`)"
         )
+    knobs = KnobSpace(plugin).normalize({}) or {}
     rng = make_rng(ws.config.seed if seed is None else seed, "sample", family, repo_id)
     specs: dict[str, VariantSpec] = {}
     for _ in range(n * 20):
@@ -242,6 +243,7 @@ def sample_specs(
             family=family,
             family_version=plugin.version,
             unit_ids=[u.unit_id for u in chosen],
+            knobs=knobs,
         )
         specs.setdefault(spec.variant_id, spec)
     return sorted(specs.values(), key=lambda s: s.variant_id)

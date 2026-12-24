@@ -231,3 +231,68 @@ def test_load_target_profile(tmp_path: Path) -> None:
     assert load_target_profile(f).model == "qwen/qwen3-14b"
     with pytest.raises(ConfigError, match="invalid target profile"):
         load_target_profile(_write(tmp_path / "bad.yaml", "profile_id: x\n"))
+
+
+def test_estimate_plan_calibrate_time_and_history() -> None:
+    from envloom.reports import CostHistory, estimate_plan
+
+    profile = _profile()
+    est = estimate_plan(
+        "calibrate",
+        profile=profile,
+        n_tasks=10,
+        rollouts_per_task=4,
+        families=["bugfix"],
+        rollout_parallelism=4,
+        materialize_parallelism=2,
+        budget_usd=50.0,
+    )
+    assert [ln.category for ln in est.lines] == ["materialize", "rollouts"]
+    mat, roll = est.lines
+    assert mat.low_usd == 0.0 and mat.container_s_low == 10 * 30 and mat.container_s_high == 6000
+    # 40 rollouts x (14 steps x 5 s + 60 s) and x (50 x 20 + 60), capped by the 3600 s timeout.
+    assert roll.container_s_low == 40 * 130 and roll.container_s_high == 40 * 1060
+    assert est.wall_hours_low == (300 / 2 + 5200 / 4) / 3600
+    assert est.container_hours_high == (6000 + 42400) / 3600
+    history = CostHistory(
+        rollout_cost_usd=[0.01, 0.02, 0.03, 0.04, 0.05],
+        rollout_wall_s=[100.0] * 5,
+        materialize_s={"bugfix": [10.0] * 5},
+    )
+    est2 = estimate_plan(
+        "calibrate",
+        profile=profile,
+        n_tasks=10,
+        rollouts_per_task=4,
+        families=["bugfix"],
+        history=history,
+    )
+    mat2, roll2 = est2.lines
+    assert roll2.low_usd == pytest.approx(40 * 0.02) and roll2.high_usd == pytest.approx(40 * 0.046)
+    assert "measured" in roll2.note and roll2.container_s_low == 4000
+    assert mat2.container_s_low == 100 and "measured n=5" in mat2.note
+    # Too few samples: the assumptions apply.
+    few = CostHistory(rollout_cost_usd=[0.01])
+    assert (
+        "measured"
+        not in estimate_plan(
+            "calibrate", profile=profile, n_tasks=1, rollouts_per_task=1, history=few
+        )
+        .lines[1]
+        .note
+    )
+
+
+def test_estimate_plan_kinds() -> None:
+    from envloom.reports import estimate_plan
+
+    with pytest.raises(ValueError, match="profile"):
+        estimate_plan("calibrate", n_tasks=1, rollouts_per_task=1)
+    session = estimate_plan("session", n_tasks=20, profile=_profile(), rollouts_per_task=8)
+    assert (
+        session.lines[1].label.startswith("trainer rollouts") and session.lines[1].quantity == 160
+    )
+    assets = estimate_plan("assets", n_units=100, families=["bugfix"])
+    assert {ln.category for ln in assets.lines} == {
+        "build_llm"
+    } and assets.container_hours_high == 0

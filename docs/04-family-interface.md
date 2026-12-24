@@ -30,7 +30,7 @@ The normative signatures are the `typing.Protocol`s in
 | `composition(reward_mode) -> CompositionRule` | See §4; built-ins in `envloom/families/composition.py` |
 | `unit_features(unit)` | Inputs to the difficulty prior |
 | `materialize(spec, out_dir, ctx: MaterializeContext) -> MaterializeResult` | On demand, CPU only, deterministic, no LLM (D-23); may drop masked units and return a re-derived spec |
-| `gates() -> Sequence[Gate]` | Family-specific gates added to the common ones ([11](11-quality-and-reports.md)) |
+| `gates() -> Sequence[Gate]` | Family-specific gates added to the common ones ([11](11-quality-and-reports.md)). [DEFAULT, Phase 3] A family without a repo image or verifier (the simulation-only `synthetic` family) sets the optional attribute `common_gates = False`: materialization then runs only its own gates and a determinism check that rematerializes without running a verifier (`envloom.families.base.uses_common_gates`) |
 | `reward_modes()`, `parse_results(dir) -> VerifierOutput` | Supported modes (first = default); reads `units.json` |
 | `neighbors(spec) -> Sequence[Neighbor]`, `describe(spec)` | Variant-graph edges; human-readable text for reports |
 
@@ -141,6 +141,9 @@ implementing `predict(qs, knobs) -> RewardDistribution` and its log-likelihood.
   and the declared direction refers to that order (e.g. reconstruct `keep_tests_visible: all → partial → none`
   is `harder_up`) [DEFAULT]. The workspace reads the order from the schema when it builds the difficulty model's
   family metadata ([06 §8](06-difficulty-model.md)).
+- Specs the teacher creates always spell out every knob of the schema, with defaults filled in; the teacher
+  matches existing tasks whose specs omit defaults through the same normalization, so both spellings are one
+  variant to it [DEFAULT] ([07 §10](07-teacher-sampler.md#implementation)).
 - Cross-family knobs [DEFAULT names]: `hint_level` (0..k, harder_down), `stated_count` (bool, harder_down when
   true), `decoys` (int, harder_up — confounder units that must **not** be changed).
 

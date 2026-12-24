@@ -6,7 +6,7 @@ added here as their phases land; this module must stay a thin layer over the lib
 
 import json
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, cast
 
 import typer
 
@@ -14,8 +14,10 @@ from envloom import __version__
 from envloom.config import load_config
 from envloom.errors import EnvloomError
 from envloom.families.registry import get_family, list_families
+from envloom.introspect import Description, describe
 from envloom.onboarding import list_curated
 from envloom.reports import (
+    PlanKind,
     Report,
     asset_pool_reports,
     estimate_cost,
@@ -29,7 +31,9 @@ from envloom.reports import (
     workspace_summary,
     write_report_files,
 )
+from envloom.runner.base import BuiltinAgent
 from envloom.schemas import RepoProfile, Task, Unit, export_json_schemas
+from envloom.schemas.profile import TargetProfile
 from envloom.schemas.variant import VariantSpec
 from envloom.workspace import Workspace
 
@@ -292,7 +296,7 @@ def tasks_sample(
     seed: Annotated[int | None, typer.Option(help="Seed (default: workspace seed).")] = None,
     workspace: WorkspaceOpt = ".",
 ) -> None:
-    """Print random valid variant specs as JSONL (a stand-in until the teacher lands)."""
+    """Print random valid variant specs as JSONL (for inspection; sessions use the teacher)."""
     with _open(workspace) as ws:
         try:
             specs = ws.sample_specs(family, repo, n=n, units_per_task=units, seed=seed)
@@ -342,6 +346,39 @@ def tasks_show(
             _fail(exc)
 
 
+@tasks_app.command("run")
+def tasks_run(
+    task: Annotated[str, typer.Argument(help="Task ID.")],
+    profile: Annotated[
+        Path | None, typer.Option(help="Target profile YAML/JSON (the model to run).")
+    ] = None,
+    agent: Annotated[
+        str | None, typer.Option(help="Built-in agent instead of a profile: oracle or nop.")
+    ] = None,
+    n: Annotated[int, typer.Option("-n", min=1, help="Rollouts.")] = 1,
+    budget_usd: Annotated[
+        float | None, typer.Option(min=0.0, help="Refuse if the upper estimate exceeds this.")
+    ] = None,
+    force: Annotated[bool, typer.Option(help="Run even if over budget.")] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Run rollouts on one task with the configured runner; prints results as JSONL."""
+    if (profile is None) == (agent is None):
+        _fail(EnvloomError("pass exactly one of --profile and --agent"))
+    if agent is not None and agent not in ("oracle", "nop"):
+        _fail(EnvloomError("--agent must be oracle or nop"))
+    with _open(workspace) as ws:
+        try:
+            chosen: TargetProfile | BuiltinAgent = "oracle" if agent == "oracle" else "nop"
+            if profile is not None:
+                chosen = load_target_profile(profile)
+            results = ws.run_task(task, chosen, n=n, budget_usd=budget_usd, force=force)
+        except EnvloomError as exc:
+            _fail(exc)
+    for result in results:
+        typer.echo(result.model_dump_json())
+
+
 families_app = typer.Typer(help="Installed task families and their settings.")
 app.add_typer(families_app, name="families")
 
@@ -376,6 +413,44 @@ def families_config(
             _echo_json(model().model_dump(mode="json"))
     except EnvloomError as exc:
         _fail(exc)
+
+
+@app.command("describe")
+def describe_cmd(
+    section: Annotated[
+        str | None,
+        typer.Argument(help="goals, families, knobs or config (default: everything)."),
+    ] = None,
+    family: Annotated[list[str] | None, typer.Option(help="Only this family (repeatable).")] = None,
+    schema: Annotated[
+        bool, typer.Option("--schema", help="Print the JSON Schema of the output instead.")
+    ] = False,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", "-w", help="Include a workspace's effective values."),
+    ] = None,
+) -> None:
+    """Machine-readable descriptions (title, help, type, range, default) as JSON (E-15)."""
+    if schema:
+        _echo_json(Description.model_json_schema())
+        return
+    try:
+        if workspace is not None:
+            with Workspace.open(workspace) as ws:
+                desc = describe(ws.config, families=family)
+        else:
+            desc = describe(families=family)
+    except EnvloomError as exc:
+        _fail(exc)
+    data = desc.model_dump(mode="json")
+    if section is None:
+        _echo_json(data)
+    elif section == "knobs":
+        _echo_json({f["name"]: f["knobs"] for f in data["families"]})
+    elif section in ("goals", "families", "config"):
+        _echo_json(data[section])
+    else:
+        _fail(EnvloomError(f"unknown section {section!r} (goals, families, knobs, config)"))
 
 
 # --- reports (docs/11 §5) --------------------------------------------------------------------
@@ -534,10 +609,38 @@ def cost_estimate(
     assumptions: Annotated[
         Path | None, typer.Option(help="Token assumptions overriding defaults.")
     ] = None,
+    plan: Annotated[
+        str | None,
+        typer.Option(
+            help="calibrate, generate, session or assets: estimate a planned operation in a "
+            "workspace (-w), with time and measured history."
+        ),
+    ] = None,
+    workspace: WsOpt = None,
     out: OutOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Estimate rollout and build-time LLM costs. Exits with 1 if over a budget."""
+    """Estimate cost (and, with --plan, time). Exits with 1 if over a budget."""
+    if plan is not None:
+        if plan not in ("calibrate", "generate", "session", "assets"):
+            _fail(EnvloomError(f"unknown plan {plan!r}"))
+        try:
+            with Workspace.open(workspace or ".") as ws:
+                estimate = ws.estimate_cost(
+                    cast(PlanKind, plan),
+                    profile=load_target_profile(profile) if profile else None,
+                    n_tasks=tasks or None,
+                    rollouts_per_task=rollouts or None,
+                    n_units=units,
+                    families=family,
+                    budget_usd=budget,
+                )
+        except (EnvloomError, ValueError) as exc:
+            _fail(EnvloomError(str(exc)))
+        _emit(estimate, stem="cost", out=out, as_json=as_json)
+        if estimate.over_budget:
+            raise typer.Exit(1)
+        return
     try:
         estimate = estimate_cost(
             profile=load_target_profile(profile) if profile else None,
@@ -555,3 +658,303 @@ def cost_estimate(
     _emit(estimate, stem="cost", out=out, as_json=as_json)
     if estimate.over_budget:
         raise typer.Exit(1)
+
+
+# --- offline calibration (docs/08 §1, §5) -------------------------------------------------------
+
+
+@app.command("calibrate")
+def calibrate_cmd(
+    profile: Annotated[Path, typer.Option(help="Target profile YAML/JSON.")],
+    budget_usd: Annotated[
+        float | None,
+        typer.Option(min=0.0, help="Budget in USD (default: calibration.budget_usd)."),
+    ] = None,
+    preset: Annotated[str | None, typer.Option(help="Calibration preset.")] = None,
+    tasks: Annotated[int | None, typer.Option(min=1, help="Tasks to run.")] = None,
+    rollouts: Annotated[int | None, typer.Option(min=1, help="Rollouts per task.")] = None,
+    family: Annotated[list[str] | None, typer.Option(help="Family (repeatable).")] = None,
+    repo: Annotated[list[str] | None, typer.Option(help="Repo ID (repeatable).")] = None,
+    run_id: Annotated[str | None, typer.Option(help="Resume this calibration run.")] = None,
+    force: Annotated[bool, typer.Option(help="Start even if over budget.")] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Run offline calibration rollouts for a profile and store its ability (blocks)."""
+    with _open(workspace) as ws:
+        try:
+            job = ws.calibrate(
+                load_target_profile(profile),
+                preset=preset,
+                n_tasks=tasks,
+                rollouts_per_task=rollouts,
+                budget_usd=budget_usd,
+                families=family,
+                repo_ids=repo,
+                run_id=run_id,
+                force=force,
+            )
+            typer.echo(f"calibration job {job.job_id} started", err=True)
+            result = job.wait()
+        except EnvloomError as exc:
+            _fail(exc)
+    _echo_json(result)
+
+
+@app.command("calibrations")
+def calibrations_cmd(
+    profile_id: Annotated[str | None, typer.Option(help="Only runs of this profile.")] = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Finished calibration runs as JSONL (run, profile, status, ability, cost)."""
+    with _open(workspace) as ws:
+        runs = ws.calibrations(profile_id)
+    for run in runs:
+        typer.echo(
+            json.dumps(
+                run.model_dump(
+                    mode="json",
+                    include={
+                        "run_id",
+                        "profile_id",
+                        "status",
+                        "theta_mean",
+                        "theta_sd",
+                        "n_rollouts",
+                        "n_usable",
+                        "cost_usd",
+                    },
+                ),
+                sort_keys=True,
+            )
+        )
+
+
+# --- batch generation (docs/17 §1, D-34) ----------------------------------------------------------
+
+
+@app.command("generate")
+def generate_cmd(
+    profile: Annotated[Path, typer.Option(help="Target profile YAML/JSON.")],
+    n: Annotated[int, typer.Option("-n", "--n", min=1, help="Tasks to generate.")],
+    budget_usd: Annotated[float | None, typer.Option(min=0.0, help="Budget in USD.")] = None,
+    band: Annotated[
+        tuple[float, float] | None,
+        typer.Option(help="Pass-rate band LO HI (default: teacher.band)."),
+    ] = None,
+    goal: Annotated[str | None, typer.Option(help="Goal (default: the workspace's).")] = None,
+    family: Annotated[list[str] | None, typer.Option(help="Family (repeatable).")] = None,
+    rollouts: Annotated[int | None, typer.Option(min=1, help="Rollouts per task.")] = None,
+    batch_size: Annotated[int | None, typer.Option(min=1, help="Tasks per round.")] = None,
+    margin: Annotated[
+        float, typer.Option(min=0.0, max=0.5, help="Band widening for 'confidently in band'.")
+    ] = 0.1,
+    run_id: Annotated[str | None, typer.Option(help="Resume this generation run.")] = None,
+    force: Annotated[bool, typer.Option(help="Start even if over budget.")] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Generate N calibrated tasks inside the band for a fixed profile (blocks; JSON result)."""
+    from typing import get_args
+
+    from envloom.config.models import Goal
+
+    if goal is not None and goal not in get_args(Goal):
+        raise typer.BadParameter(f"goal must be one of {list(get_args(Goal))}", param_hint="--goal")
+    with _open(workspace) as ws:
+        try:
+            job = ws.generate(
+                load_target_profile(profile),
+                n,
+                band=band,
+                goal=cast(Goal, goal) if goal is not None else None,
+                families=family,
+                budget_usd=budget_usd,
+                rollouts_per_task=rollouts,
+                batch_size=batch_size,
+                margin=margin,
+                run_id=run_id,
+                force=force,
+            )
+            typer.echo(f"generation job {job.job_id} started", err=True)
+            result = job.wait()
+        except EnvloomError as exc:
+            _fail(exc)
+    _echo_json(result)
+
+
+# --- online sessions (docs/08 §1.1) ---------------------------------------------------------------
+
+session_app = typer.Typer(help="Online sessions: create, inspect, pause/resume/stop and replay.")
+app.add_typer(session_app, name="session")
+
+NameOpt = Annotated[str, typer.Option("--name", help="Session name.")]
+ReasonOpt = Annotated[str, typer.Option(help="Reason recorded in the session log.")]
+
+
+def _status_json(ws: Workspace, name: str) -> None:
+    _echo_json(ws.session_status(name).model_dump(mode="json"))
+
+
+@session_app.command("start")
+def session_start(
+    name: NameOpt,
+    policy_version: Annotated[
+        str | None, typer.Option(help="Initial policy version (required to create).")
+    ] = None,
+    config: Annotated[
+        Path | None, typer.Option(help="Session settings YAML merged over the workspace config.")
+    ] = None,
+    seed: Annotated[int | None, typer.Option(min=0, help="Session seed.")] = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Create a session (or resume it: same name), then print its status JSON."""
+    with _open(workspace) as ws:
+        try:
+            with ws.session(
+                name, config=config, seed=seed, policy_version=policy_version, background=False
+            ):
+                pass
+            _status_json(ws, name)
+        except EnvloomError as exc:
+            _fail(exc)
+
+
+@session_app.command("status")
+def session_status(name: NameOpt, workspace: WorkspaceOpt = ".") -> None:
+    """Print a session's status JSON (read-only; works while a trainer holds the session)."""
+    with _open(workspace) as ws:
+        try:
+            _status_json(ws, name)
+        except EnvloomError as exc:
+            _fail(exc)
+
+
+@session_app.command("list")
+def session_list(workspace: WorkspaceOpt = ".") -> None:
+    """Sessions of the workspace as JSONL (ID, name, seed, created_at)."""
+    from envloom.catalog.base import SessionCatalog
+
+    with _open(workspace) as ws:
+        catalog = ws.catalog
+        records = catalog.list_sessions() if isinstance(catalog, SessionCatalog) else []
+    for record in records:
+        typer.echo(json.dumps(record.model_dump(mode="json"), sort_keys=True))
+
+
+def _control(name: str, workspace: str, action: str, reason: str) -> None:
+    with _open(workspace) as ws:
+        try:
+            with ws.session(name, background=False) as sess:
+                getattr(sess, action)(reason)
+            _status_json(ws, name)
+        except EnvloomError as exc:
+            _fail(exc)
+
+
+@session_app.command("pause")
+def session_pause(name: NameOpt, reason: ReasonOpt = "", workspace: WorkspaceOpt = ".") -> None:
+    """Stop proposing until ``resume`` (needs the session's lease)."""
+    _control(name, workspace, "pause", reason)
+
+
+@session_app.command("resume")
+def session_resume(name: NameOpt, reason: ReasonOpt = "", workspace: WorkspaceOpt = ".") -> None:
+    """Propose again after ``pause``."""
+    _control(name, workspace, "resume", reason)
+
+
+@session_app.command("stop")
+def session_stop(name: NameOpt, reason: ReasonOpt = "", workspace: WorkspaceOpt = ".") -> None:
+    """Stop proposing for good (late reports are still accepted)."""
+    _control(name, workspace, "stop", reason)
+
+
+def _replay(name: str, until_seq: int | None, workspace: str) -> None:
+    with _open(workspace) as ws:
+        try:
+            report = ws.replay_session(name, until_seq=until_seq)
+        except EnvloomError as exc:
+            _fail(exc)
+    _echo_json(report.model_dump(mode="json"))
+
+
+UntilOpt = Annotated[int | None, typer.Option(min=0, help="Replay events with seq below this.")]
+
+
+@session_app.command("replay")
+def session_replay(
+    name: NameOpt, until_seq: UntilOpt = None, workspace: WorkspaceOpt = "."
+) -> None:
+    """Recompute every decision from the session's event log; exits 2 on a mismatch."""
+    _replay(name, until_seq, workspace)
+
+
+@app.command("replay")
+def replay_cmd(
+    session: Annotated[str, typer.Option("--session", help="Session name.")],
+    until_seq: UntilOpt = None,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Reproduce a session's decisions from its event log (same as ``session replay``)."""
+    _replay(session, until_seq, workspace)
+
+
+# --- HTTP service (docs/08 §3, extra envloom[http]) -----------------------------------------------
+
+
+@app.command("serve")
+def serve_cmd(
+    session: Annotated[
+        list[str], typer.Option("--session", help="Session name to serve (repeatable).")
+    ],
+    policy_version: Annotated[
+        str | None, typer.Option(help="Initial policy version for sessions that do not exist yet.")
+    ] = None,
+    host: Annotated[
+        str | None, typer.Option(help="Bind address (default session.http.host).")
+    ] = None,
+    port: Annotated[int | None, typer.Option(help="Port (default session.http.port).")] = None,
+    no_auth: Annotated[
+        bool, typer.Option("--no-auth", help="Serve without a bearer token (loopback only).")
+    ] = False,
+    workspace: WorkspaceOpt = ".",
+) -> None:
+    """Serve sessions over HTTP (propose/report/advance/status/tasks/predict) until interrupted."""
+    import os
+
+    try:
+        import uvicorn
+
+        from envloom.service.app import create_app
+    except ImportError as exc:
+        typer.echo(
+            f"error: the HTTP service needs the extra: pip install 'envloom[http]' ({exc})",
+            err=True,
+        )
+        raise typer.Exit(2) from exc
+    with _open(workspace) as ws:
+        http = ws.config.session.http
+        bind = host or http.host
+        token = os.environ.get(http.token_env)
+        if no_auth:
+            if bind not in ("127.0.0.1", "localhost", "::1"):
+                typer.echo("error: --no-auth is only allowed on a loopback address", err=True)
+                raise typer.Exit(2)
+            token = None
+        elif not token:
+            typer.echo(
+                f"error: set the bearer token in ${http.token_env} (session.http.token_env) "
+                "or pass --no-auth on a loopback address",
+                err=True,
+            )
+            raise typer.Exit(2)
+        opened = []
+        try:
+            for name in session:
+                opened.append(ws.session(name, policy_version=policy_version))
+            api = create_app(ws, {s.name: s for s in opened}, token=token)
+            uvicorn.run(api, host=bind, port=port or http.port, log_level="info")
+        except EnvloomError as exc:
+            _fail(exc)
+        finally:
+            for sess in opened:
+                sess.close()

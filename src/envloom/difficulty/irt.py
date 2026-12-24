@@ -24,6 +24,7 @@ import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 from pydantic import JsonValue
@@ -64,11 +65,12 @@ from envloom.difficulty.outcomes import pass_outcome
 from envloom.difficulty.prior import FamilyPrior, GlobalPrior, KnobPrior
 from envloom.errors import ConfigError, NotFoundError
 from envloom.families.base import KnobDirection
+from envloom.schemas._base import KnobValue
 from envloom.schemas.rollout import RolloutResult
 from envloom.schemas.variant import VariantSpec
 from envloom.seeding import make_rng
 
-__all__ = ["IrtModel", "IrtPosteriorSample", "UnitPrediction"]
+__all__ = ["IrtModel", "IrtPosteriorSample", "SpecLike", "UnitPrediction"]
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +93,44 @@ _ONLINE_NEWTON_STEPS = 4
 _MAX_NEWTON_STEP = 1.0
 
 _SIGN: dict[KnobDirection, int] = {"harder_up": -1, "harder_down": 1, "unknown": 0}
+
+
+class SpecLike(Protocol):
+    """What batched queries read from a spec: a :class:`VariantSpec` or a cheap draft of one.
+
+    A draft whose ``variant_id`` the model has never observed (e.g. ``""``) is predicted as an
+    unobserved task, exactly like an unbuilt :class:`VariantSpec` (the teacher's subset search
+    queries thousands of drafts per proposal without hashing them, ``docs/07`` §6).
+    """
+
+    @property
+    def variant_id(self) -> str:
+        """Content ID (or ``""`` for a draft)."""
+        ...
+
+    @property
+    def repo_id(self) -> str:
+        """Repository of the units."""
+        ...
+
+    @property
+    def family(self) -> str:
+        """Family name."""
+        ...
+
+    @property
+    def unit_ids(self) -> Sequence[str]:
+        """Unit IDs."""
+        ...
+
+    @property
+    def knobs(self) -> Mapping[str, KnobValue]:
+        """Knob values."""
+        ...
+
+
+#: Specs per vectorized chunk of :meth:`IrtModel.predict_many` (bounds temporary memory).
+_BATCH_CHUNK = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +232,7 @@ class _Snapshot:
         sp = softplus(np.array([lam_raw, gv, gn], dtype=np.float64))
         return float(sp[0]), float(g0), float(sp[1]), float(sp[2])
 
-    def knob_terms(self, spec: VariantSpec) -> tuple[float, float]:
+    def knob_terms(self, spec: SpecLike) -> tuple[float, float]:
         """Knob effect on the unit logit and on the regression logit."""
         m = self.m
         f = m._f_index.get(spec.family, -1)
@@ -210,7 +250,7 @@ class _Snapshot:
             reg += float(kreg) * value
         return effect, reg
 
-    def task_of(self, spec: VariantSpec) -> tuple[float, float, bool]:
+    def task_of(self, spec: SpecLike) -> tuple[float, float, bool]:
         idx = self.m._t_index.get(spec.variant_id, -1)
         if 0 <= idx < len(self.c) and self.t_nobs[idx] > 0:
             return float(self.c[idx]), float(self.c_var[idx]), True
@@ -219,7 +259,7 @@ class _Snapshot:
     # --- integration ---
     def draws(
         self,
-        spec: VariantSpec,
+        spec: SpecLike,
         version: str | None,
         z_theta: FloatArray,
         z_units: FloatArray,
@@ -279,6 +319,101 @@ class _Snapshot:
         r_sq = (mean_k * mean_k + var_k) @ weights
         return _Draws(p_all, r_mean, r_sq, unit_marg.mean(axis=0))
 
+    def draws_many(
+        self,
+        specs: Sequence[SpecLike],
+        version: str | None,
+        z_theta: FloatArray,
+        z_units: Sequence[FloatArray],
+        z_task: FloatArray,
+    ) -> list[_Draws]:
+        """:meth:`draws` for many specs at once, vectorized over specs of equal family and size.
+
+        Args:
+            specs: The specs (variant specs or drafts).
+            version: Policy version (``None`` = current), shared by all specs.
+            z_theta: Standard normals for theta (``S``), shared by all specs.
+            z_units: Per spec, standard normals per unit (``S x n``).
+            z_task: Standard normals for ``c_t`` per spec (``B x S``).
+
+        Returns:
+            One :class:`_Draws` per spec, equal to :meth:`draws` up to floating-point rounding.
+        """
+        m = self.m
+        th_m, th_v = self.theta_of(version)
+        theta = th_m + math.sqrt(th_v) * z_theta
+        size = len(theta)
+        weights = np.exp(m._log_weights)
+        out: list[_Draws | None] = [None] * len(specs)
+        groups: dict[tuple[str, int], list[int]] = {}
+        for i, spec in enumerate(specs):
+            groups.setdefault((spec.family, len(spec.unit_ids)), []).append(i)
+        units: dict[tuple[str, str, str], tuple[float, float]] = {}
+        knobs: dict[tuple[str, str], tuple[float, float]] = {}
+        rollout_var = m._pri.rollout_sd**2
+        for (family, n), members in sorted(groups.items()):
+            if n == 0:
+                ones = np.ones(size)
+                for i in members:
+                    out[i] = _Draws(ones, ones, ones, np.zeros(0))
+                continue
+            comp = m._composition(family)
+            lam, g0, gv, gn = self.family_scalars(family)
+            load = m._load(n)
+            for start in range(0, len(members), _BATCH_CHUNK):
+                idx = members[start : start + _BATCH_CHUNK]
+                rows = len(idx)
+                b_mean = np.empty((rows, n))
+                b_var = np.empty((rows, n))
+                c = np.zeros((rows, size))
+                eta_var = np.empty(rows)
+                knob = np.empty(rows)
+                knob_reg = np.empty(rows)
+                for j, i in enumerate(idx):
+                    spec = specs[i]
+                    for k, unit_id in enumerate(spec.unit_ids):
+                        ukey = (unit_id, family, spec.repo_id)
+                        uval = units.get(ukey)
+                        if uval is None:
+                            uval = units[ukey] = self.unit_of(unit_id, family, spec.repo_id)
+                        b_mean[j, k], b_var[j, k] = uval
+                    c_m, c_v, observed = self.task_of(spec)
+                    if observed:
+                        c[j] = c_m + math.sqrt(c_v) * z_task[i]
+                        eta_var[j] = rollout_var
+                    else:
+                        eta_var[j] = rollout_var + c_v
+                    kkey = (family, repr(sorted(spec.knobs.items())))
+                    kval = knobs.get(kkey)
+                    if kval is None:
+                        kval = knobs[kkey] = self.knob_terms(spec)
+                    knob[j], knob_reg[j] = kval
+                zu = np.stack([z_units[i] for i in idx])
+                b = b_mean[:, None, :] + np.sqrt(b_var)[:, None, :] * zu
+                base = theta[None, :] + c + knob[:, None] - lam * load
+                shift = np.sqrt(eta_var)[:, None] * m._nodes[None, :]
+                z = base[:, :, None, None] - b[:, :, None, :] + shift[:, None, :, None]
+                log_p = -np.logaddexp(0.0, -z)
+                p = np.exp(log_p)
+                p_all = np.exp(log_p.sum(axis=3)) @ weights
+                unit_marg = np.einsum("bskn,k->bsn", p, weights).mean(axis=1)
+                if comp == "all":
+                    noreg = sigmoid(g0 + gv * theta[None, :] - gn * load + knob_reg[:, None])
+                    p_pass = noreg * p_all
+                    for j, i in enumerate(idx):
+                        out[i] = _Draws(p_pass[j], p_pass[j], p_pass[j], unit_marg[j])
+                elif comp == "opaque":
+                    for j, i in enumerate(idx):
+                        out[i] = _Draws(p_all[j], p_all[j], p_all[j], unit_marg[j])
+                else:
+                    mean_k = p.mean(axis=3)
+                    var_k = (p * (1.0 - p)).sum(axis=3) / (n * n)
+                    r_mean = mean_k @ weights
+                    r_sq = (mean_k * mean_k + var_k) @ weights
+                    for j, i in enumerate(idx):
+                        out[i] = _Draws(p_all[j], r_mean[j], r_sq[j], unit_marg[j])
+        return [d for d in out if d is not None]
+
 
 class IrtPosteriorSample:
     """One joint posterior draw (``docs/06`` §3, ``docs/07`` §3).
@@ -310,6 +445,33 @@ class IrtPosteriorSample:
         z_units = z_units.reshape(1, len(spec.unit_ids))
         z_task = np.array([self._normal("task", spec.variant_id)])
         p = float(self._snap.draws(spec, policy_version, z_theta, z_units, z_task).p_pass[0])
+        return self._blend(spec, p, policy_version)
+
+    def pass_probabilities(self, specs: Sequence[SpecLike], policy_version: str) -> FloatArray:
+        """:meth:`pass_probability` of many specs (or drafts) at once, vectorized.
+
+        Equal to calling :meth:`pass_probability` per spec up to floating-point rounding.
+        """
+        if not specs:
+            return np.zeros(0)
+        z_theta = np.array([self._normal("theta", policy_version)])
+        z_units = [
+            np.array([[self._normal("unit", u) for u in s.unit_ids]], dtype=np.float64).reshape(
+                1, len(s.unit_ids)
+            )
+            for s in specs
+        ]
+        z_task = np.array([[self._normal("task", s.variant_id)] for s in specs])
+        draws = self._snap.draws_many(specs, policy_version, z_theta, z_units, z_task)
+        return np.array(
+            [
+                self._blend(spec, float(d.p_pass[0]), policy_version)
+                for spec, d in zip(specs, draws, strict=True)
+            ],
+            dtype=np.float64,
+        )
+
+    def _blend(self, spec: SpecLike, p: float, policy_version: str) -> float:
         model = self._model
         if model._use_blend(spec, self._snap.flagged):
             ordinal = model._version_ordinal(policy_version)
@@ -620,11 +782,11 @@ class IrtModel:
         idx = self._current if version is None else self._v_index.get(version, -1)
         return int(self._v_ordinal.a[idx]) if idx >= 0 else self._ordinal
 
-    def _group(self, spec: VariantSpec) -> str:
+    def _group(self, spec: SpecLike) -> str:
         # Misfit guard groups [DEFAULT]: repo x family.
         return f"{spec.repo_id}/{spec.family}"
 
-    def _use_blend(self, spec: VariantSpec, flagged: frozenset[str] | set[str]) -> bool:
+    def _use_blend(self, spec: SpecLike, flagged: frozenset[str] | set[str]) -> bool:
         return self._composition(spec.family) == "opaque" or self._group(spec) in flagged
 
     # ------------------------------------------------------------------ properties
@@ -1108,8 +1270,52 @@ class IrtModel:
         Opaque tasks and miscalibrated groups blend in the Beta fallback (``source="blend"``).
         """
         draws = self._mc_draws(spec, policy_version)
-        p_mean = float(draws.p_pass.mean())
         lo, hi = (float(q) for q in np.quantile(draws.p_pass, [0.05, 0.95]))
+        return self._prediction(
+            spec, draws, lo, hi, policy_version, set(self._guard.flagged_groups)
+        )
+
+    def predict_many(
+        self, specs: Sequence[SpecLike], policy_version: str | None = None
+    ) -> list[Prediction]:
+        """:meth:`predict` for many specs (or drafts) at once, vectorized over the specs.
+
+        Equal to calling :meth:`predict` per spec up to floating-point rounding; used by the
+        teacher to score ``candidates_per_slot x n`` candidates per proposal (``docs/07`` §3).
+        """
+        if not specs:
+            return []
+        snap = _Snapshot(self, copy=False)
+        ver_key = policy_version if policy_version is not None else (self.current_version or "")
+        z_theta = self._z("theta", ver_key)
+        size = self.predict_samples
+        z_units = [
+            np.stack([self._z("unit", u) for u in s.unit_ids], axis=1)
+            if s.unit_ids
+            else np.zeros((size, 0))
+            for s in specs
+        ]
+        z_task = np.broadcast_to(self._z("task", ""), (len(specs), size))
+        draws = snap.draws_many(specs, policy_version, z_theta, z_units, z_task)
+        quantiles = np.quantile(np.stack([d.p_pass for d in draws]), [0.05, 0.95], axis=1)
+        flagged = set(self._guard.flagged_groups)
+        return [
+            self._prediction(
+                spec, d, float(quantiles[0, i]), float(quantiles[1, i]), policy_version, flagged
+            )
+            for i, (spec, d) in enumerate(zip(specs, draws, strict=True))
+        ]
+
+    def _prediction(
+        self,
+        spec: SpecLike,
+        draws: _Draws,
+        lo: float,
+        hi: float,
+        policy_version: str | None,
+        flagged: set[str],
+    ) -> Prediction:
+        p_mean = float(draws.p_pass.mean())
         comp = self._composition(spec.family)
         if comp == "fraction":
             r_mean = float(draws.reward_mean.mean())
@@ -1119,7 +1325,7 @@ class IrtModel:
         t_idx = self._t_index.get(spec.variant_id)
         n_obs = int(self._t_nobs.a[t_idx]) if t_idx is not None else 0
         source = "irt_v1"
-        if self._use_blend(spec, set(self._guard.flagged_groups)):
+        if self._use_blend(spec, flagged):
             state = self._beta.get(spec.variant_id, self._version_ordinal(policy_version))
             if state is not None and state.n_obs > 0:
                 w = state.n_obs / (state.n_obs + BLEND_PSEUDO_ROLLOUTS)
