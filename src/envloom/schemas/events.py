@@ -131,11 +131,13 @@ class MaterializedPayload(Record):
     """Payload of ``materialized``."""
 
     variant_id: str
+    """The requested variant."""
     task_id: str
     gates_summary: dict[str, bool]
     duration_s: float = Field(ge=0.0)
     spec: VariantSpec | None = None
-    """The materialized spec; sessions record it so their log is self-contained (replay)."""
+    """The spec the task was built from; sessions record it so their log is self-contained
+    (replay). It has fewer units than the requested variant when the family dropped masked units."""
 
 
 class MaterializedEvent(_EventBase):

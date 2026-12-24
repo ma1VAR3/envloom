@@ -28,6 +28,7 @@ from envloom.calibration.design import CalibrationDesign, CalibrationPlan
 from envloom.errors import EnvloomError
 from envloom.ids import canonical_json, make_session_id
 from envloom.jobs.base import JobReporter
+from envloom.materialize.pipeline import spec_of_task
 from envloom.runner.base import Runner, RunRequest
 from envloom.runner.budget import RolloutBudget
 from envloom.schemas._base import Record, VersionedRecord
@@ -186,6 +187,7 @@ def run_calibration(
     results: list[RolloutResult] = list(done.values())
     tasks: list[tuple[VariantSpec, Task, float]] = []
     skipped: dict[str, str] = {}
+    built: dict[str, str] = {}  # task ID -> first variant that produced it
     status: CalibrationStatus = "completed"
     total = len(specs)
     for start in range(0, total, max(wave_size, 1)):
@@ -206,6 +208,13 @@ def run_calibration(
                 failed = sorted(g.name for g in task.gates if not g.passed)
                 skipped[spec.variant_id] = f"invalid task (failed gates: {failed})"
                 continue
+            if task.task_id in built:
+                # Two variants can build the same task when the family drops masked units.
+                skipped[spec.variant_id] = f"same task as {built[task.task_id]} ({task.task_id})"
+                continue
+            built[task.task_id] = spec.variant_id
+            if task.variant_id != spec.variant_id:
+                spec = spec_of_task(task, ws.catalog.get_units(task.units)) or spec
             wave_tasks.append((spec, task, elapsed))
             ids = [
                 rid

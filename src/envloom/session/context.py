@@ -22,6 +22,7 @@ from envloom.config.models import Goal, TeacherConfig
 from envloom.errors import EnvloomError, NotFoundError
 from envloom.families.base import KNOB_DRIVEN_KINDS, Family
 from envloom.families.registry import get_family
+from envloom.materialize.pipeline import spec_of_task
 from envloom.onboarding import repo_asset_version
 from envloom.schemas._base import Record
 from envloom.schemas.task import Task
@@ -41,22 +42,6 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
-
-
-def spec_of_task(task: Task, units: Sequence[Unit]) -> VariantSpec | None:
-    """Rebuild the variant spec of a task from its units (``None`` if it does not match)."""
-    if not units:
-        return None
-    first = units[0]
-    spec = VariantSpec.create(
-        repo_id=first.repo_id,
-        repo_asset_version=first.repo_asset_version,
-        family=first.family,
-        family_version=first.family_version,
-        unit_ids=task.units,
-        knobs=task.knobs,
-    )
-    return spec if spec.variant_id == task.variant_id else None
 
 
 class ContextManifest(Record):

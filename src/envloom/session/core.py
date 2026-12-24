@@ -639,6 +639,14 @@ class OnlineSession:
     def _record_build(self, result: BuildResult) -> None:
         spec, task = result.spec, result.task
         if task is not None and task.status == "valid":
+            built = spec
+            if task.variant_id != spec.variant_id:
+                # The family dropped masked units (docs/04 §2): log the spec the task was built
+                # from, so the model attributes outcomes to the units actually in the task.
+                try:
+                    built = spec_of_task(task, self._ws.catalog.get_units(task.units)) or spec
+                except NotFoundError:
+                    built = spec
             self._emit(
                 MaterializedEvent,
                 MaterializedPayload(
@@ -646,7 +654,7 @@ class OnlineSession:
                     task_id=task.task_id,
                     gates_summary={g.name: g.passed for g in task.gates},
                     duration_s=result.duration_s,
-                    spec=spec,
+                    spec=built,
                 ),
             )
         else:

@@ -28,9 +28,16 @@ from envloom.gates.common import common_gates
 from envloom.gates.harness import run_task_verifier, strip_timings
 from envloom.ids import make_task_id
 from envloom.schemas.task import GateResult, Task, TaskResources
+from envloom.schemas.unit import Unit
 from envloom.schemas.variant import VariantSpec
 
-__all__ = ["MaterializeOutcome", "PipelineContext", "materialize_variant", "tree_sha256"]
+__all__ = [
+    "MaterializeOutcome",
+    "PipelineContext",
+    "materialize_variant",
+    "spec_of_task",
+    "tree_sha256",
+]
 
 
 class PipelineContext(MaterializeContext, GateContext, Protocol):
@@ -191,3 +198,23 @@ def materialize_variant(
         verifier_sha256=tree_sha256(task_dir / "tests"),
     )
     return MaterializeOutcome(task=task, task_dir=task_dir, result=result)
+
+
+def spec_of_task(task: Task, units: Sequence[Unit]) -> VariantSpec | None:
+    """Rebuild the variant spec of a task from its units (``None`` if it does not match).
+
+    A family may drop masked units and re-derive the spec (``docs/04`` §2), so a task's spec can
+    have fewer units than the spec it was requested with; this is the spec it was built from.
+    """
+    if not units:
+        return None
+    first = units[0]
+    spec = VariantSpec.create(
+        repo_id=first.repo_id,
+        repo_asset_version=first.repo_asset_version,
+        family=first.family,
+        family_version=first.family_version,
+        unit_ids=task.units,
+        knobs=task.knobs,
+    )
+    return spec if spec.variant_id == task.variant_id else None

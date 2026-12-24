@@ -117,7 +117,7 @@ def setup(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
 
 def _calibrate(ws: Workspace, server: FakeOpenAI, **kw: Any) -> CalibrationResult:
     args: dict[str, Any] = {
-        "n_tasks": 3,
+        "n_tasks": 4,
         "rollouts_per_task": 2,
         "sizes": [1, 2],
         "families": ["bugfix"],
@@ -133,7 +133,10 @@ def test_calibrate_end_to_end(setup: Any) -> None:
     before = len(server.requests)
     result = _calibrate(ws, server)
     assert result.status == "completed"
+    # Four anchors, three tasks: bugfix drops a masked unit from one 2-unit anchor, which then
+    # builds the same task as a 1-unit anchor and is skipped (docs/04 §2).
     assert len(result.tasks) == 3 and result.n_rollouts == 6 and result.n_infra_errors == 0
+    assert [v for v, why in result.skipped.items() if why.startswith("same task as")]
     assert {t.family for t in result.tasks} == {"bugfix"}
     assert sorted({t.n_units for t in result.tasks}) == [1, 2]
     rewards = [t.mean_reward for t in result.tasks]
